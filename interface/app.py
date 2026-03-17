@@ -5,12 +5,13 @@ Run:  cd fire_dispatch && python3 interface/app.py
 Open: http://localhost:5000
 """
 
-import sys, os, json, random
+import sys, os, json, random, time
 import re
 import math
 import requests
 import numpy as np
 import warnings
+from datetime import datetime
 warnings.filterwarnings("ignore")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -25,6 +26,8 @@ app = Flask(__name__)
 
 # -- Load models ----------------------------------------------------------------
 BASE = os.path.join(os.path.dirname(__file__), "..")
+OUTPUTS_DIR = os.path.join(BASE, "outputs")
+os.makedirs(OUTPUTS_DIR, exist_ok=True)
 try:
     rl_agent = QLearningAgent.load()
     print("[app] RL agent loaded.")
@@ -147,6 +150,51 @@ CHENNAI_LOCALITIES = {
     "Raja Annamalai Puram": (13.0283, 80.2617),
 }
 
+CHENNAI_MAJOR_ROADS = {
+    # Primary / arterial roads
+    "anna salai": "primary",
+    "mount road": "primary",
+    "rajaji salai": "primary",
+    "kamarajar salai": "primary",
+    "nehru salai": "primary",
+    "poonamallee high road": "primary",
+    "grand northern trunk road": "primary",
+    "gst road": "primary",
+    "old mahabalipuram road": "primary",
+    "omr": "primary",
+    "ecr": "primary",
+    "east coast road": "primary",
+    "inner ring road": "primary",
+    "outer ring road": "trunk",
+    "madhya kailash junction": "primary",
+    "kathipara junction": "primary",
+    "koyambedu junction": "primary",
+    # Secondary roads
+    "ranganathan street": "secondary",
+    "usman road": "secondary",
+    "venkatanarayana road": "secondary",
+    "arcot road": "secondary",
+    "velachery main road": "secondary",
+    "100 feet road": "secondary",
+    "200 feet road": "secondary",
+    "lloyds road": "secondary",
+    "nungambakkam high road": "secondary",
+    "dr radhakrishnan salai": "secondary",
+    "luz church road": "secondary",
+    "lattice bridge road": "secondary",
+    "sardar patel road": "secondary",
+    "nelson manickam road": "secondary",
+    "voc street": "secondary",
+    "perambur barracks road": "secondary",
+    # Tertiary / local
+    "bazullah road": "tertiary",
+    "habibullah road": "tertiary",
+    "kodambakkam high road": "tertiary",
+    "cenotaph road": "tertiary",
+    "sterling road": "tertiary",
+    "harrington road": "tertiary",
+}
+
 GCC_ZONES = [
     {"number": "I", "name": "THIRUVOTTIYUR", "region": "North Chennai", "wards": "1-14",
      "centroid": (13.1627, 80.3030)},
@@ -183,47 +231,67 @@ GCC_ZONES = [
 STATIONS = [
     # Chennai North Division
     {"station_id": "ESPLANADE", "name": "Esplanade Fire Station", "division": "Chennai North",
-     "gcc_zone": "ROYAPURAM", "lat": 13.0900, "lon": 80.2867, "phone": "101"},
+     "gcc_zone": "ROYAPURAM", "lat": 13.0900, "lon": 80.2867, "phone": "101",
+     "crew_qualifications": ["rescue", "water", "foam"]},
     {"station_id": "KORUKKUPET", "name": "Korukkupet Fire Station", "division": "Chennai North",
-     "gcc_zone": "TONDIARPET", "lat": 13.1010, "lon": 80.2870, "phone": "044-25544662"},
+     "gcc_zone": "TONDIARPET", "lat": 13.1010, "lon": 80.2870, "phone": "044-25544662",
+     "crew_qualifications": ["water", "foam"]},
     {"station_id": "ROYAPURAM", "name": "Royapuram Fire Station", "division": "Chennai North",
-     "gcc_zone": "ROYAPURAM", "lat": 13.1087, "lon": 80.2946, "phone": "101"},
+     "gcc_zone": "ROYAPURAM", "lat": 13.1087, "lon": 80.2946, "phone": "101",
+     "crew_qualifications": ["water", "rescue"]},
     {"station_id": "SEMBIUM", "name": "Sembium Fire Station", "division": "Chennai North",
-     "gcc_zone": "THIRU-VI-KA NAGAR", "lat": 13.1000, "lon": 80.2500, "phone": "044-25370101"},
+     "gcc_zone": "THIRU-VI-KA NAGAR", "lat": 13.1000, "lon": 80.2500, "phone": "044-25370101",
+     "crew_qualifications": ["water", "foam"]},
     {"station_id": "TONDIARPET", "name": "Tondiarpet Fire Station", "division": "Chennai North",
-     "gcc_zone": "TONDIARPET", "lat": 13.1167, "lon": 80.2833, "phone": "101"},
+     "gcc_zone": "TONDIARPET", "lat": 13.1167, "lon": 80.2833, "phone": "101",
+     "crew_qualifications": ["water", "foam", "rescue"]},
     {"station_id": "VOCNAGAR", "name": "V.O.C Nagar Fire Station", "division": "Chennai North",
-     "gcc_zone": "ROYAPURAM", "lat": 13.0950, "lon": 80.2750, "phone": "101"},
+     "gcc_zone": "ROYAPURAM", "lat": 13.0950, "lon": 80.2750, "phone": "101",
+     "crew_qualifications": ["water", "rescue"]},
     {"station_id": "VYASARPADI", "name": "Vyasarpadi Fire Station", "division": "Chennai North",
-     "gcc_zone": "THIRU-VI-KA NAGAR", "lat": 13.1000, "lon": 80.2500, "phone": "044-25520101"},
+     "gcc_zone": "THIRU-VI-KA NAGAR", "lat": 13.1000, "lon": 80.2500, "phone": "044-25520101",
+     "crew_qualifications": ["water", "rescue"]},
     {"station_id": "WASHERMANPET", "name": "Washermanpet Fire Station", "division": "Chennai North",
-     "gcc_zone": "TONDIARPET", "lat": 13.1100, "lon": 80.2900, "phone": "101"},
+     "gcc_zone": "TONDIARPET", "lat": 13.1100, "lon": 80.2900, "phone": "101",
+     "crew_qualifications": ["water", "foam"]},
     # Chennai Central Division
     {"station_id": "KILPAUK", "name": "Kilpauk Fire Station", "division": "Chennai Central",
-     "gcc_zone": "ANNA NAGAR", "lat": 13.0833, "lon": 80.2333, "phone": "044-26428544"},
+     "gcc_zone": "ANNA NAGAR", "lat": 13.0833, "lon": 80.2333, "phone": "044-26428544",
+     "crew_qualifications": ["water", "foam", "aerial"]},
     {"station_id": "VEPERY", "name": "Vepery Fire Station", "division": "Chennai Central",
-     "gcc_zone": "THIRU-VI-KA NAGAR", "lat": 13.0862, "lon": 80.2629, "phone": "101"},
+     "gcc_zone": "THIRU-VI-KA NAGAR", "lat": 13.0862, "lon": 80.2629, "phone": "101",
+     "crew_qualifications": ["water", "foam", "rescue"]},
     {"station_id": "KOYAMBEDU", "name": "Koyambedu Fire Station", "division": "Chennai Central",
-     "gcc_zone": "KODAMBAKKAM", "lat": 13.0696, "lon": 80.1952, "phone": "044-24792610"},
+     "gcc_zone": "KODAMBAKKAM", "lat": 13.0696, "lon": 80.1952, "phone": "044-24792610",
+     "crew_qualifications": ["water", "foam", "hazmat"]},
     # Chennai South Division
     {"station_id": "ASHOKNAGAR", "name": "Ashok Nagar Fire Station", "division": "Chennai South",
-     "gcc_zone": "KODAMBAKKAM", "lat": 13.0333, "lon": 80.2167, "phone": "101"},
+     "gcc_zone": "KODAMBAKKAM", "lat": 13.0333, "lon": 80.2167, "phone": "101",
+     "crew_qualifications": ["water", "rescue"]},
     {"station_id": "TNAGAR", "name": "T Nagar Fire Station", "division": "Chennai South",
-     "gcc_zone": "TEYNAMPET", "lat": 13.0418, "lon": 80.2341, "phone": "101"},
+     "gcc_zone": "TEYNAMPET", "lat": 13.0418, "lon": 80.2341, "phone": "101",
+     "crew_qualifications": ["water", "foam", "rescue"]},
     {"station_id": "TEYNAMPET", "name": "Teynampet Fire Station", "division": "Chennai South",
-     "gcc_zone": "TEYNAMPET", "lat": 13.0400, "lon": 80.2467, "phone": "101"},
+     "gcc_zone": "TEYNAMPET", "lat": 13.0400, "lon": 80.2467, "phone": "101",
+     "crew_qualifications": ["water", "foam"]},
     {"station_id": "MYLAPORE", "name": "Mylapore Fire Station", "division": "Chennai South",
-     "gcc_zone": "ADYAR", "lat": 13.0432, "lon": 80.2776, "phone": "101"},
+     "gcc_zone": "ADYAR", "lat": 13.0432, "lon": 80.2776, "phone": "101",
+     "crew_qualifications": ["water", "rescue", "hazmat"]},
     {"station_id": "SAIDAPET", "name": "Saidapet Fire Station", "division": "Chennai South",
-     "gcc_zone": "ALANDUR", "lat": 13.0200, "lon": 80.2283, "phone": "101"},
+     "gcc_zone": "ALANDUR", "lat": 13.0200, "lon": 80.2283, "phone": "101",
+     "crew_qualifications": ["water", "foam"]},
     {"station_id": "RAJBHAVAN", "name": "Raj Bhavan Fire Station", "division": "Chennai South",
-     "gcc_zone": "TEYNAMPET", "lat": 13.0500, "lon": 80.2350, "phone": "044-22354835"},
+     "gcc_zone": "TEYNAMPET", "lat": 13.0500, "lon": 80.2350, "phone": "044-22354835",
+     "crew_qualifications": ["water", "foam", "aerial"]},
     {"station_id": "GUINDY", "name": "Guindy Fire Station", "division": "Chennai South",
-     "gcc_zone": "ALANDUR", "lat": 13.0067, "lon": 80.2206, "phone": "101"},
+     "gcc_zone": "ALANDUR", "lat": 13.0067, "lon": 80.2206, "phone": "101",
+     "crew_qualifications": ["water", "foam", "hazmat"]},
     {"station_id": "THIRUVANMIYUR", "name": "Thiruvanmiyur Fire Station", "division": "Chennai South",
-     "gcc_zone": "ADYAR", "lat": 12.9833, "lon": 80.2667, "phone": "044-24401213"},
+     "gcc_zone": "ADYAR", "lat": 12.9833, "lon": 80.2667, "phone": "044-24401213",
+     "crew_qualifications": ["water", "rescue"]},
     {"station_id": "TAMBARAM", "name": "Tambaram Fire Station", "division": "Chennai South",
-     "gcc_zone": "SHOLINGANALLUR", "lat": 12.9236, "lon": 80.1156, "phone": "044-22382204"},
+     "gcc_zone": "SHOLINGANALLUR", "lat": 12.9236, "lon": 80.1156, "phone": "044-22382204",
+     "crew_qualifications": ["water", "foam", "rescue"]},
 ]
 
 WEATHER_FACTOR_MAP = {
@@ -234,6 +302,8 @@ WEATHER_FACTOR_MAP = {
     "Cyclone": 2.00,
     "Extreme Heat": 1.05,
 }
+
+_geocode_cache = {}
 
 
 def _in_gcc_bounds(lat: float, lon: float) -> bool:
@@ -309,11 +379,215 @@ def _traffic_factor_for(hour: int):
     return factor, label, reduction, description
 
 
+def _required_qualification(incident_type: str):
+    it = (incident_type or "").lower()
+    if "hazmat" in it:
+        return "hazmat"
+    if "rescue" in it:
+        return "rescue"
+    if "aerial" in it:
+        return "aerial"
+    return None
+
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    r = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (math.sin(dlat / 2) ** 2 +
+         math.cos(math.radians(lat1)) *
+         math.cos(math.radians(lat2)) *
+         math.sin(dlon / 2) ** 2)
+    return r * 2 * math.asin(math.sqrt(a))
+
+
+def _cache_get(key: str):
+    if not key:
+        return None
+    return _geocode_cache.get(key)
+
+
+def _cache_set(key: str, value: dict):
+    if not key or value is None:
+        return
+    if len(_geocode_cache) >= 100:
+        oldest = next(iter(_geocode_cache))
+        _geocode_cache.pop(oldest, None)
+    _geocode_cache[key] = value
+
+
+def _nominatim_headers():
+    return {"User-Agent": "TNFireDispatch/1.0 (SSN College of Engineering, Chennai - Research Prototype)"}
+
+
+def _tokenize(text: str):
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", (text or "").lower()).strip()
+    return [t for t in cleaned.split() if t]
+
+
+def _short_name(display_name: str, fallback: str = None):
+    if display_name:
+        parts = [p.strip() for p in display_name.split(",") if p.strip()]
+        if len(parts) >= 2:
+            return f"{parts[0]}, {parts[1]}"
+        if parts:
+            return parts[0]
+    return fallback or "Chennai"
+
+
+def _precision_from_type(place_type: str):
+    t = (place_type or "").lower()
+    if t in {"amenity", "shop", "tourism"}:
+        return "exact"
+    if t in {"highway", "road", "residential", "service", "secondary", "primary", "tertiary",
+             "trunk", "motorway", "unclassified", "living_street", "pedestrian", "junction"}:
+        return "street"
+    return None
+
+
+def _extract_place_type(result: dict):
+    return (result.get("type") or result.get("class") or "unknown").lower()
+
+
+def _extract_road_type(result: dict):
+    rtype = (result.get("type") or "").lower()
+    rclass = (result.get("class") or "").lower()
+    if rtype == "highway":
+        if rclass:
+            return rclass
+    if rclass == "highway" and rtype:
+        return rtype
+    addr = result.get("address") or {}
+    road = (addr.get("road") or addr.get("pedestrian") or "").lower().strip()
+    if road in CHENNAI_MAJOR_ROADS:
+        return CHENNAI_MAJOR_ROADS[road]
+    return "secondary"
+
+
+def _score_nominatim_result(result: dict, keywords):
+    score = 0
+    rtype = (result.get("type") or "").lower()
+    display_name = (result.get("display_name") or "").lower()
+    if rtype == "amenity":
+        score += 10
+    elif rtype == "shop":
+        score += 8
+    elif rtype == "tourism":
+        score += 8
+    elif rtype == "highway":
+        score += 7
+    elif rtype == "suburb":
+        score += 5
+    elif rtype == "neighbourhood":
+        score += 3
+    elif rtype == "administrative":
+        score += 1
+    if "chennai" not in display_name:
+        score -= 5
+    if keywords and any(k in display_name for k in keywords):
+        score += 3
+    return score
+
+
+def _pick_best_nominatim(results, keywords):
+    best = None
+    best_score = float("-inf")
+    for r in results or []:
+        lat = _safe_float(r.get("lat"), None)
+        lon = _safe_float(r.get("lon"), None)
+        if lat is None or lon is None or not _in_gcc_bounds(lat, lon):
+            continue
+        score = _score_nominatim_result(r, keywords)
+        if score > best_score:
+            best_score = score
+            best = r
+    return best
+
+
+def _build_station_distances(lat, lon):
+    distances = {}
+    for st in STATIONS:
+        distances[st["station_id"]] = round(_haversine_km(lat, lon, st["lat"], st["lon"]), 2)
+    return distances
+
+
 def _safe_float(val, default=0.0):
     try:
         return float(val)
     except (TypeError, ValueError):
         return default
+
+
+def _outcomes_path():
+    return os.path.join(OUTPUTS_DIR, "dispatch_outcomes.json")
+
+
+def _load_outcomes():
+    path = _outcomes_path()
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except (json.JSONDecodeError, OSError):
+        return []
+
+
+def _write_outcomes(logs):
+    path = _outcomes_path()
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(logs, f, indent=2)
+
+
+def _log_dispatch(dispatch_data: dict, recommendation: dict) -> str:
+    """
+    Log this dispatch to outputs/dispatch_outcomes.json
+    Returns the log_id for reference.
+    """
+    logs = _load_outcomes()
+    log_id = f"LOG{len(logs) + 1:04d}"
+
+    lat = dispatch_data.get("lat")
+    lon = dispatch_data.get("lon")
+    gcc_zone = dispatch_data.get("gcc_zone")
+    if (not gcc_zone) and lat is not None and lon is not None:
+        zone = _nearest_gcc_zone(float(lat), float(lon))
+        gcc_zone = zone["name"] if zone else "Unknown"
+
+    entry = {
+        "log_id": log_id,
+        "timestamp": datetime.now().isoformat(),
+        "incident_id": dispatch_data.get("incident_id", "INC_WEB"),
+        "location_name": dispatch_data.get("location_name", "Unknown"),
+        "gcc_zone": gcc_zone or "Unknown",
+        "lat": lat,
+        "lon": lon,
+        "incident_type": dispatch_data.get("incident_type"),
+        "severity": dispatch_data.get("severity"),
+        "hour": dispatch_data.get("hour"),
+        "weather": dispatch_data.get("weather_label", "Unknown"),
+        "weather_factor": dispatch_data.get("weather_factor"),
+        "station_dispatched": (recommendation.get("recommended_appliances") or ["?"])[0],
+        "station_name": recommendation.get("station_name"),
+        "predicted_total_seconds": recommendation.get("total_seconds"),
+        "predicted_call_seconds": recommendation.get("call_seconds"),
+        "predicted_turnout_seconds": recommendation.get("turnout_seconds"),
+        "predicted_travel_seconds": recommendation.get("travel_seconds"),
+        "actual_total_seconds": None,
+        "actual_call_seconds": None,
+        "actual_travel_seconds": None,
+        "prediction_error_seconds": None,
+        "within_8min_target": None,
+        "outcome_logged": False,
+        "milp_score": recommendation.get("milp_score"),
+        "rl_score": recommendation.get("rl_score"),
+        "coverage_score_pct": (recommendation.get("coverage_detail", {}) or {}).get("combined_pct"),
+    }
+
+    logs.append(entry)
+    _write_outcomes(logs)
+    return log_id
 
 def make_fleet():
     random.seed(42); np.random.seed(42)
@@ -327,6 +601,7 @@ def make_fleet():
             "lat": st["lat"],
             "lon": st["lon"],
             "phone": st["phone"],
+            "crew_qualifications": st.get("crew_qualifications", []),
             "available": True,
             "appliance_count": 2,
             "appliance_type": "Fire Station",
@@ -409,6 +684,14 @@ select:focus,input:focus{outline:none;border-color:var(--blue)}
           cursor:pointer}
 .btn-mini:hover{background:#2874A6}
 .fetch-status{font-size:10px;margin-top:4px;color:#1e8449}
+.loc-meta{margin-top:6px;font-size:10px;color:#555}
+.loc-line{margin-top:3px}
+.precision-dot{display:inline-block;width:7px;height:7px;border-radius:50%;
+               margin-right:6px;vertical-align:middle}
+.precision-exact{background:#27AE60}
+.precision-street{background:#2980B9}
+.precision-approx{background:#E67E22}
+.loc-muted{color:#888;font-size:9px}
 .traffic-info{font-size:10px;margin-top:4px;color:#777}
 .input-error{border-color:#E24B4A !important;box-shadow:0 0 0 2px rgba(226,75,74,0.15)}
 .input-ok{border-color:#27AE60 !important;box-shadow:0 0 0 2px rgba(39,174,96,0.15)}
@@ -547,6 +830,47 @@ select:focus,input:focus{outline:none;border-color:var(--blue)}
 .ll{margin-bottom:2px}
 .ts{color:#5577aa}
 
+.session-bar{max-width:1600px;margin:10px auto 0;padding:8px 18px;
+             background:#fff;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.06);
+             display:grid;grid-template-columns:repeat(4,1fr);gap:10px;font-size:11px}
+.session-item{background:var(--light);border-radius:7px;padding:8px 10px;font-weight:700}
+.session-item span{display:block;font-size:10px;color:#666;font-weight:400}
+
+.feedback-panel{max-width:1600px;margin:16px auto 0}
+.fb-head{margin-bottom:10px}
+.fb-title{font-size:14px;font-weight:800;color:#2c3e50}
+.fb-sub{font-size:11px;color:#777}
+.fb-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
+.fb-col{background:var(--light);border-radius:8px;padding:12px}
+.fb-col h4{font-size:12px;margin-bottom:8px}
+.fb-form label{font-size:10px}
+.fb-form input{margin-bottom:8px}
+.fb-note{font-size:10px;color:#777;margin-top:6px}
+.fb-status{font-size:10px;color:#1e8449;margin-top:6px}
+.fb-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fb-stat{background:#fff;border-radius:7px;padding:10px;text-align:center}
+.fb-stat .num{font-size:16px;font-weight:800}
+.fb-stat .lbl{font-size:9px;color:#777}
+.fb-table{margin-top:12px}
+.fb-table table{width:100%;border-collapse:collapse;font-size:10px}
+.fb-table th,.fb-table td{padding:6px;border-bottom:1px solid #eee;text-align:left}
+.fb-table-wrap{max-height:200px;overflow-y:auto;border:1px solid #eee;border-radius:6px}
+.status-pending{color:#b9770e;font-weight:700}
+.status-logged{color:#1e8449;font-weight:700}
+.status-fast{color:#1e8449;font-weight:700}
+.status-warn{color:#b9770e;font-weight:700}
+.status-bad{color:#922b21;font-weight:700}
+
+.fb-chart{margin-top:12px}
+.chart-wrap{height:120px;display:flex;align-items:flex-end;gap:8px;border-left:1px solid #ddd;border-bottom:1px solid #ddd;padding:8px}
+.chart-group{display:flex;align-items:flex-end;gap:2px}
+.bar{width:16px;border-radius:3px 3px 0 0}
+.bar.pred{background:#3498db}
+.bar.act{background:#e67e22}
+.bar:hover{opacity:.85}
+.chart-labels{display:flex;gap:8px;margin-top:6px;font-size:9px;color:#777}
+.chart-xlabels{display:flex;gap:8px;margin-top:4px;font-size:9px;color:#777}
+
 @media (max-width: 1200px){
   .container{grid-template-columns:340px 1fr;grid-template-areas:'left main' 'map map'}
 }
@@ -555,6 +879,8 @@ select:focus,input:focus{outline:none;border-color:var(--blue)}
   .h-right{text-align:left}
   .container{grid-template-columns:1fr;grid-template-areas:'left' 'main' 'map';padding:14px}
   .tcards{grid-template-columns:repeat(2,1fr)}
+  .session-bar{grid-template-columns:1fr 1fr}
+  .fb-grid{grid-template-columns:1fr}
 }
 
 footer{text-align:center;padding:18px;font-size:11px;color:#aaa}
@@ -569,7 +895,7 @@ footer{text-align:center;padding:18px;font-size:11px;color:#aaa}
     <div class="logo">TNFRS</div>
     <div>
       <h1>GCC Chennai Fire &amp; Rescue - Intelligent Dispatch System</h1>
-      <p><span class="dot"></span>Decision Support Active &nbsp;|&nbsp; MILP + Reinforcement Learning Engine &nbsp;|&nbsp; SSN College of Engineering</p>
+      <p><span class="dot"></span>Decision Support Active &nbsp;|&nbsp; MILP + Reinforcement Learning Engine &nbsp;</p>
     </div>
   </div>
   <div class="h-right">
@@ -578,6 +904,13 @@ footer{text-align:center;padding:18px;font-size:11px;color:#aaa}
     <div class="h-badge">GCC CHENNAI MODE</div>
   </div>
 </header>
+
+<div class="session-bar">
+  <div class="session-item" id="stat-dispatches">Dispatches this session: 0<span>Session only</span></div>
+  <div class="session-item" id="stat-mean">Mean response time: -- min<span>Predicted average</span></div>
+  <div class="session-item" id="stat-within8">Within 8-min target: --%<span>Predicted</span></div>
+  <div class="session-item" id="stat-zones">All zones covered: --<span>From last dispatch</span></div>
+</div>
 
 <div class="container">
   <!-- LEFT -->
@@ -624,6 +957,11 @@ footer{text-align:center;padding:18px;font-size:11px;color:#aaa}
         <input type="text" id="location_input" placeholder="Enter address or coordinates (e.g. Anna Nagar, Chennai or 13.0827, 80.2707)">
         <button class="btn-mini" id="fetch-btn" type="button">Fetch Conditions</button>
         <div id="fetch-status" class="fetch-status"></div>
+        <div id="location-meta" class="loc-meta">
+          <div id="location-precision" class="loc-line"></div>
+          <div id="location-coords" class="loc-line loc-muted"></div>
+          <div id="location-nearest" class="loc-line loc-muted"></div>
+        </div>
       </div>
       <div class="g2">
         <div class="form-group">
@@ -697,6 +1035,77 @@ footer{text-align:center;padding:18px;font-size:11px;color:#aaa}
   </div>
 </div>
 
+<div class="feedback-panel">
+  <div class="card">
+    <div class="fb-head">
+      <div class="fb-title">Learning Feedback Loop - Incident Outcomes & Model Accuracy</div>
+      <div class="fb-sub">(Section 4.4 - Model Retraining, Fig. 1)</div>
+    </div>
+    <div class="fb-grid">
+      <div class="fb-col">
+        <h4>Log Actual Outcome</h4>
+        <div id="latest-log">Most recent dispatch: --</div>
+        <div class="fb-form">
+          <label>Actual total response time (min)</label>
+          <input type="number" id="actual_total" min="1" step="0.1">
+          <label>Actual call handling time (min)</label>
+          <input type="number" id="actual_call" min="0" step="0.1">
+          <label>Actual travel time (min)</label>
+          <input type="number" id="actual_travel" min="0" step="0.1">
+          <button class="btn-mini" id="submit-outcome" type="button">Submit Outcome</button>
+          <div id="outcome-status" class="fb-status"></div>
+        </div>
+        <div class="fb-note">
+          In a live deployment, this data would come automatically from the CAD system
+          when the truck marks 'arrived on scene'.
+        </div>
+      </div>
+      <div class="fb-col">
+        <h4>Model Performance Metrics</h4>
+        <div class="fb-stats">
+          <div class="fb-stat"><div class="num" id="stat-total">0</div><div class="lbl">Total Dispatches</div></div>
+          <div class="fb-stat"><div class="num" id="stat-logged">0</div><div class="lbl">Outcomes Logged</div></div>
+          <div class="fb-stat"><div class="num" id="stat-accuracy">--</div><div class="lbl">Model Accuracy</div></div>
+          <div class="fb-stat"><div class="num" id="stat-within">--</div><div class="lbl">Within 8-min Target</div></div>
+        </div>
+        <div class="fb-table">
+          <div style="font-size:11px;font-weight:700;margin:10px 0 6px">Last 5 Completed Outcomes</div>
+          <div class="fb-table-wrap">
+            <table>
+              <thead><tr><th>Log ID</th><th>Location</th><th>Type</th><th>Pred</th><th>Actual</th><th>Error</th></tr></thead>
+              <tbody id="outcome-table">
+                <tr><td colspan="6">No outcomes yet</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="fb-table" style="margin-top:14px">
+      <div style="font-size:11px;font-weight:700;margin:10px 0 6px">Dispatch History</div>
+      <div class="fb-table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>Location</th><th>Type</th><th>Sev</th><th>Station</th><th>Pred ETA</th><th>Status</th></tr></thead>
+          <tbody id="history-table">
+            <tr><td colspan="7">No dispatches yet - submit an incident to begin</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="fb-chart">
+      <div style="font-size:11px;font-weight:700;margin:10px 0 6px">Prediction vs Actual - Last 10 Outcomes</div>
+      <div id="chart-wrap" class="chart-wrap"></div>
+      <div id="chart-xlabels" class="chart-xlabels"></div>
+      <div class="chart-labels">
+        <div><span class="lg-dot" style="background:#3498db"></span> Predicted</div>
+        <div><span class="lg-dot orange"></span> Actual</div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <footer>Tamil Nadu Fire &amp; Rescue Services - Intelligent Dispatch Framework &nbsp;|&nbsp;
 SSN College of Engineering, Chennai &nbsp;|&nbsp; Research Prototype</footer>
 
@@ -706,11 +1115,18 @@ const localities = {{ localities_json | safe }};
 const gccZones = {{ gcc_zones_json | safe }};
 const gccBounds = {{ gcc_bounds_json | safe }};
 let autoWeatherFactor = null;
+let autoWeatherLabel = null;
 let autoTodFactor = null;
 let autoLat = null;
 let autoLon = null;
 let autoLocationName = null;
 let autoDistrict = null;
+let autoGccZone = null;
+let autoPrecision = null;
+let autoPlaceType = null;
+let autoRoadType = null;
+let autoShortName = null;
+let autoStationDistances = null;
 let locationValid = false;
 const DISTRICT_VALUE = "Chennai";
 let map = null;
@@ -720,6 +1136,11 @@ let routeLayer = null;
 let incidentMarker = null;
 let routeLabel = null;
 let stationMarkers = {};
+let latestLogId = null;
+let sessionDispatches = 0;
+let sessionPredMinutes = 0;
+let sessionWithin8 = 0;
+let sessionAllZonesCovered = null;
 
 const weatherLabelToValue = {
   "Clear": "1.00",
@@ -751,6 +1172,9 @@ function setLocationState(valid, message){
     if (valid) input.classList.add('input-ok');
     else if (message) input.classList.add('input-error');
   }
+  if (!valid){
+    clearLocationMeta();
+  }
   setDispatchEnabled(valid);
   if (message){
     setFetchStatus(message, valid ? '#1e8449' : '#E24B4A');
@@ -766,16 +1190,78 @@ function haversineKm(lat1, lon1, lat2, lon2){
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
+function nearestGccZone(lat, lon){
+  if (!gccZones || !gccZones.length) return null;
+  let best = null;
+  let bestD = Infinity;
+  gccZones.forEach(z => {
+    const d = (lat - z.centroid[0]) ** 2 + (lon - z.centroid[1]) ** 2;
+    if (d < bestD){
+      bestD = d;
+      best = z.name;
+    }
+  });
+  return best;
+}
+
+function clearLocationMeta(){
+  const p = document.getElementById('location-precision');
+  const c = document.getElementById('location-coords');
+  const n = document.getElementById('location-nearest');
+  if (p) p.innerHTML = '';
+  if (c) c.textContent = '';
+  if (n) n.textContent = '';
+}
+
+function precisionInfo(precision){
+  if (precision === 'exact') return {cls:'precision-exact', label:'Precise location'};
+  if (precision === 'street') return {cls:'precision-street', label:'Street-level accuracy'};
+  return {cls:'precision-approx', label:'Area centre (approximate)'};
+}
+
+function stationDistanceList(lat, lon, distances){
+  const list = fleet.map(st => {
+    let d = null;
+    if (distances && distances[st.station_id] !== undefined){
+      d = Number(distances[st.station_id]);
+    }
+    if (!Number.isFinite(d)){
+      d = haversineKm(lat, lon, st.lat, st.lon);
+    }
+    return {station_id: st.station_id, name: st.name, distance: d, available: !!st.available};
+  });
+  list.sort((a,b) => a.distance - b.distance);
+  return list;
+}
+
 function updateDistanceFromNearestStation(){
   if (autoLat === null || autoLon === null) return;
-  let best = Infinity;
-  fleet.forEach(f => {
-    if (typeof f.lat !== 'number' || typeof f.lon !== 'number') return;
-    const d = haversineKm(autoLat, autoLon, f.lat, f.lon);
-    if (d < best) best = d;
-  });
-  if (Number.isFinite(best)) {
-    document.getElementById('distance').value = best.toFixed(1);
+  const list = stationDistanceList(autoLat, autoLon, autoStationDistances);
+  if (!list.length) return;
+  const available = list.find(s => s.available) || list[0];
+  if (available && Number.isFinite(available.distance)){
+    document.getElementById('distance').value = available.distance.toFixed(1);
+  }
+}
+
+function renderLocationMeta(geo){
+  if (!geo) return;
+  const p = document.getElementById('location-precision');
+  const c = document.getElementById('location-coords');
+  const n = document.getElementById('location-nearest');
+  if (!p || !c || !n) return;
+  const precision = geo.precision || 'zone_centroid';
+  const info = precisionInfo(precision);
+  const name = geo.short_name || geo.display_name || 'Location';
+  const dot = `<span class=\"precision-dot ${info.cls}\"></span>`;
+  p.innerHTML = `${dot}${precision === 'exact' ? 'Precise' : precision === 'street' ? 'Street' : 'Approximate'}: ${name}`;
+  c.textContent = `${Number(geo.lat).toFixed(4)}° N, ${Number(geo.lon).toFixed(4)}° E`;
+  const list = stationDistanceList(Number(geo.lat), Number(geo.lon), geo.station_distances || autoStationDistances);
+  const top = list.slice(0, 3);
+  if (top.length){
+    n.textContent = `Nearest: ${top.map(s => `${s.name} (${s.distance.toFixed(1)} km)`).join(' \u00b7 ')}`;
+  } else {
+    n.textContent = '';
   }
 }
 
@@ -811,7 +1297,7 @@ function renderWeatherCard(data){
 function updateTrafficDisplay(t){
   const info = document.getElementById('traffic-info');
   if (!info || !t) return;
-  const factor = Number(t.tod_factor);
+  const factor = Number(t.combined_factor ?? t.tod_factor);
   const label = t.traffic_label || 'Traffic';
   info.textContent = `Traffic factor: ${factor.toFixed(2)}x - ${label}`;
   if (factor > 1.3) info.style.color = '#e67e22';
@@ -887,18 +1373,30 @@ function drawZones(atRiskZones){
   });
 }
 
-function setIncidentMarker(lat, lon, displayName){
+function setIncidentMarker(lat, lon, displayName, meta){
   if (!map) return;
   if (incidentMarker) map.removeLayer(incidentMarker);
   const type = document.getElementById('inc_type')?.value || 'Incident';
   const sev = document.getElementById('severity')?.value || '';
+  const precision = (meta && meta.precision) || autoPrecision || 'zone_centroid';
+  const precisionLabel = precision === 'exact' ? 'Exact (Nominatim)' :
+                          precision === 'street' ? 'Street-level' : 'Approximate';
+  const coordsText = `${Number(lat).toFixed(4)}, ${Number(lon).toFixed(4)}`;
+  const list = stationDistanceList(Number(lat), Number(lon), (meta && meta.station_distances) || autoStationDistances);
+  const nearest = list.length ? `${list[0].name} (${list[0].distance.toFixed(1)} km)` : 'Unknown';
   const icon = L.divIcon({
     className: '',
     html: '<div style=\"background:#E67E22;width:16px;height:16px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.5)\"></div>',
     iconAnchor: [8, 16]
   });
   incidentMarker = L.marker([lat, lon], {icon}).addTo(map)
-    .bindPopup(`<b>Incident Location</b><br>${displayName || ''}<br>Type: ${type}${sev ? `<br>Severity: ${sev}` : ''}`);
+    .bindPopup(
+      `<b>Incident Location</b><br>${displayName || ''}` +
+      `<br>Precision: ${precisionLabel}` +
+      `<br>Coordinates: ${coordsText}` +
+      `<br>Type: ${type}${sev ? `<br>Severity: ${sev}` : ''}` +
+      `<br>Nearest station: ${nearest}`
+    );
   map.setView([lat, lon], 13);
 }
 
@@ -1042,16 +1540,208 @@ function startClock(){
   setInterval(tick, 1000);
 }
 
+function updateSessionBar(){
+  const dispatchEl = document.getElementById('stat-dispatches');
+  const meanEl = document.getElementById('stat-mean');
+  const withinEl = document.getElementById('stat-within8');
+  const zoneEl = document.getElementById('stat-zones');
+  if (dispatchEl) dispatchEl.innerHTML = `Dispatches this session: ${sessionDispatches}<span>Session only</span>`;
+  const mean = sessionDispatches ? (sessionPredMinutes / sessionDispatches) : null;
+  if (meanEl) meanEl.innerHTML = `Mean response time: ${mean ? mean.toFixed(1) : '--'} min<span>Predicted average</span>`;
+  const withinPct = sessionDispatches ? (sessionWithin8 / sessionDispatches * 100) : null;
+  if (withinEl) withinEl.innerHTML = `Within 8-min target: ${withinPct !== null ? withinPct.toFixed(0) : '--'}%<span>Predicted</span>`;
+  const zoneVal = sessionAllZonesCovered === null ? '--' : (sessionAllZonesCovered ? 'YES' : 'NO');
+  if (zoneEl) zoneEl.innerHTML = `All zones covered: ${zoneVal}<span>From last dispatch</span>`;
+}
+
+function updateSessionFromDispatch(data){
+  sessionDispatches += 1;
+  const predMin = (data.total_seconds || 0) / 60;
+  sessionPredMinutes += predMin;
+  if (predMin <= 8) sessionWithin8 += 1;
+  const cov = data.coverage_detail || {};
+  sessionAllZonesCovered = (cov.zones_covered && cov.total_zones) ? (cov.zones_covered === cov.total_zones) : false;
+  updateSessionBar();
+}
+
+async function loadOutcomes(){
+  try{
+    const res = await fetch('/get_outcomes');
+    const data = await res.json();
+    renderOutcomeStats(data.stats || {});
+    renderOutcomeTables(data.logs || []);
+    renderOutcomeChart(data.logs || []);
+    if (!latestLogId && data.logs && data.logs.length){
+      latestLogId = data.logs[data.logs.length - 1].log_id;
+      const latestEl = document.getElementById('latest-log');
+      if (latestEl) latestEl.textContent = `Most recent dispatch: ${latestLogId}`;
+    }
+  } catch (e){
+    // silent fail for offline
+  }
+}
+
+function renderOutcomeStats(stats){
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setText('stat-total', stats.total_dispatches ?? 0);
+  setText('stat-logged', stats.outcomes_logged ?? 0);
+  const acc = stats.model_accuracy_pct;
+  const within = stats.within_8min_pct;
+  const accEl = document.getElementById('stat-accuracy');
+  const withinEl = document.getElementById('stat-within');
+  if (accEl){
+    accEl.textContent = acc !== null && acc !== undefined ? `${acc}%` : '--';
+    accEl.style.color = acc === null || acc === undefined ? '#777'
+      : acc >= 75 ? '#27AE60' : acc >= 50 ? '#E67E22' : '#C0392B';
+  }
+  if (withinEl){
+    withinEl.textContent = within !== null && within !== undefined ? `${within}%` : '--';
+    withinEl.style.color = within === null || within === undefined ? '#777'
+      : within >= 75 ? '#27AE60' : within >= 50 ? '#E67E22' : '#C0392B';
+  }
+}
+
+function renderOutcomeTables(logs){
+  const completed = logs.filter(l => l.outcome_logged);
+  const last5 = completed.slice(-5).reverse();
+  const table = document.getElementById('outcome-table');
+  if (table){
+    if (!last5.length){
+      table.innerHTML = '<tr><td colspan=\"6\">No outcomes yet</td></tr>';
+    } else {
+      table.innerHTML = last5.map(l => {
+        const pred = (l.predicted_total_seconds || 0) / 60;
+        const actual = (l.actual_total_seconds || 0) / 60;
+        const err = l.prediction_error_seconds ?? 0;
+        const errColor = Math.abs(err) < 60 ? '#27AE60' : Math.abs(err) < 120 ? '#E67E22' : '#C0392B';
+        return `<tr>
+          <td>${l.log_id}</td>
+          <td>${(l.location_name || '').split(',')[0]}</td>
+          <td>${l.incident_type || ''}</td>
+          <td>${pred.toFixed(1)} min</td>
+          <td>${actual.toFixed(1)} min</td>
+          <td style=\"color:${errColor}\">${(err/60).toFixed(1)} min</td>
+        </tr>`;
+      }).join('');
+    }
+  }
+
+  const history = document.getElementById('history-table');
+  if (history){
+    if (!logs.length){
+      history.innerHTML = '<tr><td colspan=\"7\">No dispatches yet - submit an incident to begin</td></tr>';
+    } else {
+      history.innerHTML = logs.slice().reverse().map(l => {
+        const time = (l.timestamp || '').split('T')[1]?.split('.')[0] || '--';
+        const pred = (l.predicted_total_seconds || 0) / 60;
+        let statusText = 'Pending';
+        let statusClass = 'status-pending';
+        if (l.outcome_logged){
+          statusText = 'Logged OK';
+          statusClass = 'status-logged';
+          if (l.within_8min_target) statusText = '< 8 min OK';
+        }
+        return `<tr>
+          <td>${time}</td>
+          <td>${(l.location_name || '').split(',')[0]}</td>
+          <td>${l.incident_type || ''}</td>
+          <td>${l.severity || ''}</td>
+          <td>${l.station_name || l.station_dispatched || ''}</td>
+          <td>${pred.toFixed(1)} min</td>
+          <td class=\"${statusClass}\">${statusText}</td>
+        </tr>`;
+      }).join('');
+    }
+  }
+}
+
+function renderOutcomeChart(logs){
+  const completed = logs.filter(l => l.outcome_logged).slice(-10);
+  const chart = document.getElementById('chart-wrap');
+  const labels = document.getElementById('chart-xlabels');
+  if (!chart) return;
+  if (!completed.length){
+    chart.innerHTML = '<div style=\"font-size:10px;color:#777\">No outcomes yet</div>';
+    if (labels) labels.innerHTML = '';
+    return;
+  }
+  const maxMin = Math.max(...completed.map(l => Math.max((l.predicted_total_seconds||0),(l.actual_total_seconds||0))/60)) + 5;
+  chart.innerHTML = completed.map(l => {
+    const predMin = (l.predicted_total_seconds || 0) / 60;
+    const actMin = (l.actual_total_seconds || 0) / 60;
+    const predH = Math.max(2, (predMin / maxMin) * 100);
+    const actH = Math.max(2, (actMin / maxMin) * 100);
+    return `<div class=\"chart-group\" title=\"${l.log_id}: pred ${predMin.toFixed(1)} min, actual ${actMin.toFixed(1)} min\">
+      <div class=\"bar pred\" style=\"height:${predH}%\"></div>
+      <div class=\"bar act\" style=\"height:${actH}%\"></div>
+    </div>`;
+  }).join('');
+  if (labels){
+    labels.innerHTML = completed.map(l => `<div>${l.log_id}</div>`).join('');
+  }
+}
+
+async function submitOutcome(){
+  if (!latestLogId){
+    const status = document.getElementById('outcome-status');
+    if (status) status.textContent = 'No recent dispatch to log.';
+    return;
+  }
+  const total = parseFloat(document.getElementById('actual_total').value);
+  if (!Number.isFinite(total) || total <= 0){
+    const status = document.getElementById('outcome-status');
+    if (status) status.textContent = 'Enter actual total response time.';
+    return;
+  }
+  const call = parseFloat(document.getElementById('actual_call').value || 0);
+  const travel = parseFloat(document.getElementById('actual_travel').value || 0);
+  try{
+    const res = await fetch('/log_outcome', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        log_id: latestLogId,
+        actual_total_minutes: total,
+        actual_call_minutes: call,
+        actual_travel_minutes: travel
+      })
+    });
+    const data = await res.json();
+    const status = document.getElementById('outcome-status');
+    if (!data.success){
+      if (status) status.textContent = data.error || 'Outcome logging failed.';
+      return;
+    }
+    if (status) status.textContent = `Outcome logged. Prediction error: ${(data.error_seconds/60).toFixed(1)} min`;
+    loadOutcomes();
+  } catch (e){
+    const status = document.getElementById('outcome-status');
+    if (status) status.textContent = 'Outcome logging failed.';
+  }
+}
+
 function randomIncident(){
   autoWeatherFactor = null;
+  autoWeatherLabel = null;
   autoTodFactor = null;
   autoLat = null;
   autoLon = null;
   autoLocationName = null;
   autoDistrict = null;
+  autoGccZone = null;
+  autoGccZone = null;
+  autoPrecision = null;
+  autoPlaceType = null;
+  autoRoadType = null;
+  autoShortName = null;
+  autoStationDistances = null;
   const card = document.getElementById('weather-card');
   if (card) card.style.display = 'none';
   setFetchStatus('', '#1e8449');
+  clearLocationMeta();
 
   const types = ['Structure Fire','Vehicle Fire','Industrial Fire','Rescue Operation','Hazmat Incident'];
   document.getElementById('inc_type').value  = types[Math.floor(Math.random()*types.length)];
@@ -1079,11 +1769,32 @@ function randomIncident(){
     autoLon = coords[1];
     autoLocationName = `${name}, Chennai`;
     autoDistrict = DISTRICT_VALUE;
+    autoGccZone = nearestGccZone(autoLat, autoLon);
+    autoPrecision = 'zone_centroid';
+    autoPlaceType = 'neighbourhood';
+    autoRoadType = 'secondary';
+    autoShortName = name;
+    autoStationDistances = null;
     document.getElementById('location_input').value = name;
     document.getElementById('lat_display').value = autoLat.toFixed(4);
     document.getElementById('lon_display').value = autoLon.toFixed(4);
     setLocationState(true, `Random location: ${name} - GCC`);
-    setIncidentMarker(autoLat, autoLon, autoLocationName);
+    renderLocationMeta({
+      lat: autoLat,
+      lon: autoLon,
+      display_name: autoLocationName,
+      short_name: name,
+      precision: 'zone_centroid',
+      station_distances: null
+    });
+    setIncidentMarker(autoLat, autoLon, autoLocationName, {
+      lat: autoLat,
+      lon: autoLon,
+      display_name: autoLocationName,
+      short_name: name,
+      precision: 'zone_centroid',
+      station_distances: null
+    });
     updateDistanceFromNearestStation();
   } else {
     setLocationState(false, 'No localities available');
@@ -1094,20 +1805,25 @@ function randomIncident(){
   dispatch();
 }
 
-async function fetchTraffic(hour, district, silent=false){
+async function fetchTraffic(hour, district, silent=false, roadType=null, placeType=null){
   if (!Number.isFinite(hour)) return;
   try{
     const res = await fetch('/get_traffic', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({hour: hour, district: district})
+      body: JSON.stringify({
+        hour: hour,
+        district: district,
+        road_type: roadType || autoRoadType || null,
+        place_type: placeType || autoPlaceType || null
+      })
     });
     const data = await res.json();
     if (!data.success){
       if (!silent) setFetchStatus(data.error || 'Traffic lookup failed', '#E24B4A');
       return false;
     }
-    autoTodFactor = Number(data.tod_factor);
+    autoTodFactor = Number(data.combined_factor ?? data.tod_factor);
     updateTrafficDisplay(data);
     return true;
   } catch (e){
@@ -1123,16 +1839,23 @@ async function fetchConditions(){
     return;
   }
   autoWeatherFactor = null;
+  autoWeatherLabel = null;
   autoTodFactor = null;
   autoLat = null;
   autoLon = null;
   autoLocationName = null;
   autoDistrict = null;
+  autoPrecision = null;
+  autoPlaceType = null;
+  autoRoadType = null;
+  autoShortName = null;
+  autoStationDistances = null;
   const card = document.getElementById('weather-card');
   if (card) card.style.display = 'none';
   document.getElementById('lat_display').value = '';
   document.getElementById('lon_display').value = '';
   setLocationState(false, '');
+  clearLocationMeta();
   setFetchStatus('Resolving location...', '#666');
 
   try{
@@ -1150,11 +1873,19 @@ async function fetchConditions(){
     autoLat = Number(geo.lat);
     autoLon = Number(geo.lon);
     autoLocationName = geo.display_name || null;
+    autoShortName = geo.short_name || null;
+    autoGccZone = geo.gcc_zone || null;
+    autoPrecision = geo.precision || null;
+    autoPlaceType = geo.place_type || null;
+    autoRoadType = geo.road_type || null;
+    autoStationDistances = geo.station_distances || null;
     autoDistrict = DISTRICT_VALUE;
     document.getElementById('lat_display').value = autoLat.toFixed(4);
     document.getElementById('lon_display').value = autoLon.toFixed(4);
-    setLocationState(true, `OK ${geo.display_name} - GCC Zone: ${geo.gcc_zone}`);
-    setIncidentMarker(autoLat, autoLon, geo.display_name);
+    setLocationState(true, '');
+    setFetchStatus('Location resolved.', '#1e8449');
+    renderLocationMeta(geo);
+    setIncidentMarker(autoLat, autoLon, geo.display_name, geo);
 
     setFetchStatus('Getting weather...', '#666');
     const wRes = await fetch('/get_weather', {
@@ -1171,11 +1902,12 @@ async function fetchConditions(){
     const wVal = weatherLabelToValue[w.weather_label] || null;
     if (wVal) document.getElementById('weather').value = wVal;
     autoWeatherFactor = Number(w.weather_factor);
+    autoWeatherLabel = w.weather_label || null;
     renderWeatherCard(w);
 
     setFetchStatus('Getting traffic...', '#666');
     const hour = parseInt(document.getElementById('hour').value);
-    const ok = await fetchTraffic(hour, autoDistrict, false);
+    const ok = await fetchTraffic(hour, autoDistrict, false, autoRoadType, autoPlaceType);
     if (!ok) return;
     updateDistanceFromNearestStation();
 
@@ -1193,20 +1925,31 @@ async function dispatch(){
   const district = DISTRICT_VALUE;
   const hourVal = parseInt(document.getElementById('hour').value);
   const weatherVal = parseFloat(document.getElementById('weather').value);
+  const weatherText = document.getElementById('weather').selectedOptions[0]?.text || 'Unknown';
   const computedTod = localTrafficFactor(hourVal);
   const finalWeather = autoWeatherFactor !== null ? autoWeatherFactor : weatherVal;
   const finalTod = autoTodFactor !== null ? autoTodFactor : computedTod;
+  const finalWeatherLabel = autoWeatherLabel || weatherText;
+  const gccZone = autoGccZone || (autoLat !== null && autoLon !== null ? nearestGccZone(autoLat, autoLon) : null);
   const payload = {
+    incident_id   : 'INC_WEB',
     incident_type : document.getElementById('inc_type').value,
     district      : district,
     severity      : parseInt(document.getElementById('severity').value),
     hour          : hourVal,
     distance_km   : parseFloat(document.getElementById('distance').value),
     weather_factor: finalWeather,
+    weather_label : finalWeatherLabel,
     tod_factor    : finalTod,
     lat           : autoLat,
     lon           : autoLon,
     location_name : autoLocationName,
+    short_name    : autoShortName,
+    location_precision: autoPrecision,
+    place_type    : autoPlaceType,
+    road_type     : autoRoadType,
+    station_distances: autoStationDistances,
+    gcc_zone      : gccZone,
     n_needed      : parseInt(document.getElementById('n_needed').value),
     fleet         : fleet,
   };
@@ -1222,6 +1965,11 @@ async function dispatch(){
   if (recList.length){
     log(`-> ${recList.join(', ')} | ETA ${(data.total_seconds/60).toFixed(1)} min`);
   }
+  latestLogId = data.log_id || null;
+  const latestEl = document.getElementById('latest-log');
+  if (latestEl) latestEl.textContent = latestLogId ? `Most recent dispatch: ${latestLogId}` : 'Most recent dispatch: --';
+  updateSessionFromDispatch(data);
+  loadOutcomes();
 }
 
 function statusFor(type, minutes){
@@ -1269,24 +2017,40 @@ function renderResults(d){
   const atRisk = (cov.at_risk_zones || []).length ?
     `<div class="cov-warn">Uncovered zones: ${cov.at_risk_zones.join(', ')}</div>` : '';
 
+  const recFirst = (d.recommended || [])[0];
+  const qualReq = d.qualification_required || null;
+  const qualLabel = (q) => {
+    if (q === 'hazmat') return 'Hazmat certified';
+    if (q === 'rescue') return 'Rescue trained';
+    if (q === 'aerial') return 'Aerial certified';
+    return 'Qualified';
+  };
+
   const items = (d.top_options || []).slice(0,3).map((o,i)=>{
     const rankCls = i===0 ? 'rank-1' : i===1 ? 'rank-2' : 'rank-3';
     const timeMin = (o.total_seconds/60).toFixed(1);
     const timeCls = timeMin <= 10 ? '#27AE60' : timeMin <= 20 ? '#E67E22' : '#C0392B';
-    const recBadge = o.appliance_id === d.recommended[0] ? '<span class="bdg bm">RECOMMENDED</span>' : '';
+    const recBadge = o.appliance_id === recFirst ? '<span class="bdg bm">RECOMMENDED</span>' : '';
+    let qualBadge = '';
+    if (qualReq){
+      const label = qualLabel(qualReq);
+      qualBadge = o.qualification_match ? `<span class="bdg bm">${label}</span>`
+        : `<span class="bdg br">Not ${label.toLowerCase()}</span>`;
+    }
     return `
       <li class="ri">
         <div class="rank-badge ${rankCls}">${i+1}</div>
         <div class="det">
           <div class="an"><span class="type-icon ${typeIconClass(o.type)}"></span>${o.station_name}</div>
           <div class="am">GCC Zone: ${o.gcc_zone} - ${o.division} - ${o.phone}</div>
+          <div class="am">${qualBadge}</div>
         </div>
         <div class="rt" style="color:${timeCls}">${timeMin} min</div>
         ${recBadge}
       </li>`;
   }).join('');
 
-  const recId = (d.recommended || [])[0];
+  const recId = recFirst;
   const recOpt = (d.top_options || []).find(o => o.appliance_id === recId) || {};
 
   document.getElementById('results').innerHTML = `
@@ -1357,15 +2121,20 @@ document.getElementById('location_input').addEventListener('keydown', (e) => {
     fetchConditions();
   }
 });
+document.getElementById('submit-outcome').addEventListener('click', submitOutcome);
 document.getElementById('hour').addEventListener('change', () => {
   const hour = parseInt(document.getElementById('hour').value);
-  fetchTraffic(hour, DISTRICT_VALUE, true);
+  fetchTraffic(hour, DISTRICT_VALUE, true, autoRoadType, autoPlaceType);
 });
 
 renderFleet();
 initMap();
 startClock();
-fetchTraffic(parseInt(document.getElementById('hour').value), DISTRICT_VALUE, true);
+fetchTraffic(parseInt(document.getElementById('hour').value), DISTRICT_VALUE, true, autoRoadType, autoPlaceType);
+updateSessionBar();
+window.addEventListener('load', () => {
+  loadOutcomes();
+});
 </script>
 </body>
 </html>"""
@@ -1389,23 +2158,135 @@ def geocode_route():
     if not location:
         return jsonify({"success": False, "error": "Please enter a location"})
 
-    m = re.match(r'^(--\d+\.-\d*)[,\s]+(--\d+\.-\d*)$', location)
+    cache_key = location.lower().strip()
+    cached = _cache_get(cache_key)
+    if cached:
+        return jsonify(dict(cached))
+
+    m = re.match(r'^\s*(-?\d+\.?\d*)\s*[,\s]\s*(-?\d+\.?\d*)\s*$', location)
     if m:
         lat = float(m.group(1))
         lon = float(m.group(2))
         if not _in_gcc_bounds(lat, lon):
             return jsonify({"success": False, "error": "Outside Greater Chennai Corporation limits"})
-        nearest_locality = _nearest_locality(lat, lon)
+
+        display_name = f"Coordinates {lat:.4f}, {lon:.4f}"
+        short_name = display_name
+        place_type = "coordinate"
+        road_type = "secondary"
+        nominatim_used = False
+        try:
+            rev = requests.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"lat": lat, "lon": lon, "format": "json", "zoom": 18, "addressdetails": 1},
+                headers=_nominatim_headers(),
+                timeout=5,
+            )
+            rev.raise_for_status()
+            data_rev = rev.json() or {}
+            display_name = data_rev.get("display_name", display_name)
+            short_name = _short_name(display_name, short_name)
+            place_type = _extract_place_type(data_rev)
+            road_type = _extract_road_type(data_rev)
+            nominatim_used = True
+        except (requests.Timeout, requests.RequestException):
+            pass
+
         zone = _nearest_gcc_zone(lat, lon)
-        return jsonify({
+        resp = {
             "success": True,
             "lat": lat,
             "lon": lon,
-            "display_name": f"{nearest_locality}, Chennai",
+            "display_name": display_name,
+            "short_name": short_name,
             "gcc_zone": zone["name"],
             "gcc_region": zone["region"],
+            "precision": "exact",
+            "place_type": place_type,
+            "road_type": road_type,
             "within_gcc": True,
-        })
+            "nominatim_used": nominatim_used,
+            "station_distances": _build_station_distances(lat, lon),
+        }
+        _cache_set(cache_key, resp)
+        return jsonify(resp)
+
+    keywords = _tokenize(location)
+    viewbox = f"{GCC_BOUNDS['lon_min']},{GCC_BOUNDS['lat_min']},{GCC_BOUNDS['lon_max']},{GCC_BOUNDS['lat_max']}"
+    results = None
+    nominatim_failed = False
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "q": f"{location}, Chennai, Tamil Nadu, India",
+                "format": "json",
+                "limit": 5,
+                "addressdetails": 1,
+                "countrycodes": "in",
+                "viewbox": viewbox,
+                "bounded": 1,
+            },
+            headers=_nominatim_headers(),
+            timeout=5,
+        )
+        resp.raise_for_status()
+        results = resp.json()
+    except requests.Timeout:
+        nominatim_failed = True
+    except requests.RequestException:
+        nominatim_failed = True
+
+    chosen = _pick_best_nominatim(results, keywords) if results else None
+
+    if not chosen and not nominatim_failed:
+        time.sleep(1.1)
+        try:
+            resp2 = requests.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": f"{location}, Tamil Nadu, India",
+                    "format": "json",
+                    "limit": 5,
+                    "addressdetails": 1,
+                    "countrycodes": "in",
+                    "viewbox": viewbox,
+                    "bounded": 1,
+                },
+                headers=_nominatim_headers(),
+                timeout=5,
+            )
+            resp2.raise_for_status()
+            results2 = resp2.json()
+            chosen = _pick_best_nominatim(results2, keywords)
+        except (requests.Timeout, requests.RequestException):
+            nominatim_failed = True
+
+    if chosen:
+        lat = float(chosen.get("lat"))
+        lon = float(chosen.get("lon"))
+        zone = _nearest_gcc_zone(lat, lon)
+        display_name = chosen.get("display_name", location)
+        place_type = _extract_place_type(chosen)
+        precision = _precision_from_type(place_type) or "street"
+        road_type = _extract_road_type(chosen)
+        resp = {
+            "success": True,
+            "lat": lat,
+            "lon": lon,
+            "display_name": display_name,
+            "short_name": _short_name(display_name, location),
+            "gcc_zone": zone["name"],
+            "gcc_region": zone["region"],
+            "precision": precision,
+            "place_type": place_type,
+            "road_type": road_type,
+            "within_gcc": True,
+            "nominatim_used": True,
+            "station_distances": _build_station_distances(lat, lon),
+        }
+        _cache_set(cache_key, resp)
+        return jsonify(resp)
 
     matched = _match_locality(location)
     if matched:
@@ -1413,62 +2294,28 @@ def geocode_route():
         if not _in_gcc_bounds(lat, lon):
             return jsonify({"success": False, "error": "Outside Greater Chennai Corporation limits"})
         zone = _nearest_gcc_zone(lat, lon)
-        return jsonify({
+        resp = {
             "success": True,
             "lat": lat,
             "lon": lon,
             "display_name": f"{matched}, Chennai",
+            "short_name": matched,
             "gcc_zone": zone["name"],
             "gcc_region": zone["region"],
+            "precision": "zone_centroid",
+            "place_type": "neighbourhood",
+            "road_type": "secondary",
             "within_gcc": True,
-        })
+            "nominatim_used": False,
+            "station_distances": _build_station_distances(lat, lon),
+        }
+        _cache_set(cache_key, resp)
+        return jsonify(resp)
 
-    try:
-        resp = requests.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": f"{location}, Chennai, Tamil Nadu, India",
-                    "format": "json", "limit": 3, "countrycodes": "in"},
-            headers={"User-Agent": "TNFireDispatch/1.0 (SSN College research)"},
-            timeout=5,
-        )
-        resp.raise_for_status()
-    except requests.Timeout:
-        return jsonify({"success": False, "error": "Location lookup timed out. Try again."})
-    except requests.RequestException:
+    if nominatim_failed:
         return jsonify({"success": False, "error": "No internet connection. Enter weather manually."})
-
-    results = resp.json()
-    if not results:
-        return jsonify({"success": False,
-                        "error": f"Location '{location}' not found in Chennai. Try locality names like 'T Nagar', 'Adyar', 'Anna Nagar'"})
-
-    chosen = None
-    for r in results:
-        lat = _safe_float(r.get("lat"), None)
-        lon = _safe_float(r.get("lon"), None)
-        if lat is None or lon is None:
-            continue
-        if _in_gcc_bounds(lat, lon):
-            chosen = r
-            break
-
-    if not chosen:
-        return jsonify({"success": False,
-                        "error": f"'{location}' appears to be outside Chennai city. This system covers Chennai city only."})
-
-    lat = float(chosen.get("lat"))
-    lon = float(chosen.get("lon"))
-    zone = _nearest_gcc_zone(lat, lon)
-    display_name = chosen.get("display_name", location)
-    return jsonify({
-        "success": True,
-        "lat": lat,
-        "lon": lon,
-        "display_name": display_name,
-        "gcc_zone": zone["name"],
-        "gcc_region": zone["region"],
-        "within_gcc": True,
-    })
+    return jsonify({"success": False,
+                    "error": "Location not found in Chennai. Try being more specific: 'Saravana Stores, Ranganathan Street, T Nagar' or enter coordinates directly."})
 
 
 @app.route("/get_weather", methods=["POST"])
@@ -1527,6 +2374,12 @@ def get_weather_route():
 
     factor = WEATHER_FACTOR_MAP[label]
     summary = f"{label} - {temperature_c:.1f} C - Wind {windspeed_kmh:.1f} km/h - Vis {visibility_km:.1f} km"
+    location_used = f"{float(lat):.4f}, {float(lon):.4f}"
+    note_parts = []
+    if note:
+        note_parts.append(note)
+    note_parts.append("Weather data accurate for this location")
+    note = " ".join(note_parts)
 
     return jsonify({
         "success": True,
@@ -1538,6 +2391,8 @@ def get_weather_route():
         "visibility_km": visibility_km,
         "weathercode": weathercode,
         "summary": summary,
+        "location_used": location_used,
+        "grid_resolution_km": 1.0,
         "note": note,
     })
 
@@ -1546,12 +2401,37 @@ def get_weather_route():
 def get_traffic_route():
     data = request.json or {}
     hour = int(data.get("hour", 0))
-    factor, label, reduction, description = _traffic_factor_for(hour)
+    factor, base_label, _, _ = _traffic_factor_for(hour)
+    road_type = (data.get("road_type") or "secondary").lower()
+    road_map = {
+        "motorway": 0.85,
+        "trunk": 0.90,
+        "primary": 1.00,
+        "secondary": 1.10,
+        "tertiary": 1.20,
+        "residential": 1.30,
+        "service": 1.40,
+        "unclassified": 1.15,
+    }
+    if road_type not in road_map:
+        road_type = "secondary"
+    road_mult = road_map[road_type]
+    combined = factor * road_mult
+    reduction = int(round((1 - 1 / combined) * 100)) if combined > 0 else 0
+    label = f"{base_label} - {road_type} road"
+    speed_kmh = round(45 / max(combined, 0.1), 1)
+    description = (
+        f"{base_label} on {road_type} road in Chennai - combined factor {combined:.2f}x"
+    )
     return jsonify({
         "success": True,
         "tod_factor": round(factor, 2),
+        "road_type": road_type,
+        "road_type_multiplier": round(road_mult, 2),
+        "combined_factor": round(combined, 2),
         "traffic_label": label,
         "speed_reduction_pct": reduction,
+        "speed_kmh": speed_kmh,
         "description": description,
     })
 
@@ -1576,12 +2456,27 @@ def dispatch_route():
     ]
 
     station_meta = {s["station_id"]: s for s in data["fleet"]}
+    desired_qual = _required_qualification(data.get("incident_type"))
+
+    def _has_qual(station_id, qual):
+        if not qual:
+            return False
+        quals = station_meta.get(station_id, {}).get("crew_qualifications", [])
+        return qual in quals
 
     lat = data.get("lat")
     lon = data.get("lon")
     if lat is None or lon is None:
         lat = 13.0827
         lon = 80.2707
+    station_distances = data.get("station_distances") or {}
+    if isinstance(station_distances, dict):
+        station_distances = {
+            k: _safe_float(v, None) for k, v in station_distances.items()
+            if v is not None
+        }
+    else:
+        station_distances = {}
 
     tod_factor = data.get("tod_factor")
     if tod_factor is None:
@@ -1602,6 +2497,7 @@ def dispatch_route():
         weather_factor  = data["weather_factor"],
         tod_factor      = float(tod_factor),
     )
+    setattr(inc, "station_distances", station_distances)
 
     rec = optimizer.recommend(inc, appliances)
 
@@ -1609,11 +2505,27 @@ def dispatch_route():
     avail = [a for a in appliances if a.available]
     top   = milp.optimize(inc, appliances)
 
+    recommended_list = list(rec.recommended_appliances or [])
+    if desired_qual and recommended_list:
+        first = recommended_list[0]
+        if not _has_qual(first, desired_qual):
+            candidate = None
+            for item in (top or []):
+                sid = item.get("appliance_id") or item.get("station_id")
+                if sid and _has_qual(sid, desired_qual):
+                    candidate = sid
+                    break
+            if candidate:
+                if candidate in recommended_list:
+                    recommended_list.remove(candidate)
+                recommended_list = [candidate] + recommended_list
+
     # Normalise top - handle both single and multi-unit cases
     top_options = []
     for item in (top[:5] if top else []):
         if "appliance_id" in item:
             meta = station_meta.get(item["appliance_id"], {})
+            qual_match = _has_qual(item["appliance_id"], desired_qual) if desired_qual else None
             top_options.append({
                 "appliance_id": item["appliance_id"],
                 "station_id":   item.get("station_id", item["appliance_id"]),
@@ -1623,6 +2535,7 @@ def dispatch_route():
                 "division":     meta.get("division", "Chennai"),
                 "gcc_zone":     meta.get("gcc_zone", "UNKNOWN"),
                 "phone":        meta.get("phone", "101"),
+                "qualification_match": qual_match,
                 "total_seconds":item["total_seconds"],
             })
 
@@ -1634,7 +2547,7 @@ def dispatch_route():
 
     # GCC zone coverage after dispatch
     total_stations = len(data["fleet"])
-    dispatched = set(rec.recommended_appliances)
+    dispatched = set(recommended_list)
     zone_counts = {z["name"]: 0 for z in GCC_ZONES}
     available_after = 0
     for st in data["fleet"]:
@@ -1662,8 +2575,24 @@ def dispatch_route():
         "at_risk_zones": at_risk_zones,
     }
 
+    rec_station_name = station_meta.get(recommended_list[0], {}).get("name") if recommended_list else None
+    log_id = _log_dispatch(
+        data,
+        {
+            "recommended_appliances": recommended_list,
+            "total_seconds": total,
+            "call_seconds": call_s,
+            "turnout_seconds": turnout_s,
+            "travel_seconds": travel_s,
+            "milp_score": rec.milp_score,
+            "rl_score": rec.rl_score,
+            "coverage_detail": coverage_detail,
+            "station_name": rec_station_name,
+        },
+    )
+
     return jsonify({
-        "recommended":    rec.recommended_appliances,
+        "recommended":    recommended_list,
         "total_seconds":  total,
         "call_seconds":   call_s,
         "turnout_seconds":turnout_s,
@@ -1676,7 +2605,78 @@ def dispatch_route():
         "rl_score":       rec.rl_score,
         "explanation":    rec.explanation,
         "top_options":    top_options,
+        "qualification_required": desired_qual,
+        "log_id":        log_id,
     })
+
+
+@app.route("/log_outcome", methods=["POST"])
+def log_outcome():
+    """
+    Dispatcher enters actual arrival time after incident.
+    Updates the log entry with real data and computes error.
+    """
+    data = request.json or {}
+    log_id = data.get("log_id")
+    if not log_id:
+        return jsonify({"success": False, "error": "Missing log_id"})
+
+    actual_total_minutes = _safe_float(data.get("actual_total_minutes"), None)
+    if actual_total_minutes is None:
+        return jsonify({"success": False, "error": "Missing actual_total_minutes"})
+
+    actual_call_minutes = _safe_float(data.get("actual_call_minutes"), 0.0)
+    actual_travel_minutes = _safe_float(data.get("actual_travel_minutes"), 0.0)
+
+    logs = _load_outcomes()
+    updated = None
+    for entry in logs:
+        if entry.get("log_id") == log_id:
+            actual_s = actual_total_minutes * 60
+            predicted_s = entry.get("predicted_total_seconds") or 0
+            entry["actual_total_seconds"] = actual_s
+            entry["actual_call_seconds"] = actual_call_minutes * 60
+            entry["actual_travel_seconds"] = actual_travel_minutes * 60
+            entry["prediction_error_seconds"] = round(actual_s - predicted_s, 1)
+            entry["within_8min_target"] = actual_s <= 480
+            entry["outcome_logged"] = True
+            updated = entry
+            break
+
+    if not updated:
+        return jsonify({"success": False, "error": "Log ID not found"})
+
+    _write_outcomes(logs)
+    return jsonify({
+        "success": True,
+        "log_id": log_id,
+        "error_seconds": updated.get("prediction_error_seconds"),
+    })
+
+
+@app.route("/get_outcomes", methods=["GET"])
+def get_outcomes():
+    """Return all logged outcomes for dashboard display."""
+    logs = _load_outcomes()
+    completed = [l for l in logs if l.get("outcome_logged")]
+    errors = [abs(l.get("prediction_error_seconds", 0))
+              for l in completed if l.get("prediction_error_seconds") is not None]
+    within8 = [l for l in completed if l.get("within_8min_target")]
+
+    stats = {
+        "total_dispatches": len(logs),
+        "outcomes_logged": len(completed),
+        "mean_abs_error_seconds": round(sum(errors) / len(errors), 1) if errors else None,
+        "mean_abs_error_minutes": round(sum(errors) / len(errors) / 60, 2) if errors else None,
+        "within_8min_pct": round(len(within8) / len(completed) * 100, 1) if completed else None,
+        "model_accuracy_pct": None,
+    }
+
+    if errors:
+        within_2min = sum(1 for e in errors if e <= 120)
+        stats["model_accuracy_pct"] = round(within_2min / len(errors) * 100, 1)
+
+    return jsonify({"logs": logs, "stats": stats})
 
 
 if __name__ == "__main__":

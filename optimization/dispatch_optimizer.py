@@ -95,6 +95,14 @@ class MILPDispatcher:
         """Graph-based travel time estimate using Dijkstra (dynamic weights)."""
         hour = getattr(incident, "incident_hour", 12)
         weather = getattr(incident, "weather_factor", 1.0)
+        dist_map = getattr(incident, "station_distances", None)
+        if isinstance(dist_map, dict):
+            dist_km = dist_map.get(appliance.station_id)
+            if dist_km is None:
+                dist_km = dist_map.get(appliance.appliance_id)
+            if dist_km is not None and dist_km >= 0:
+                speed_kmh = 45 / max(incident.tod_factor, 0.5)
+                return (dist_km / speed_kmh) * 3600
         travel_t = get_travel_time(
             appliance.latitude,
             appliance.longitude,
