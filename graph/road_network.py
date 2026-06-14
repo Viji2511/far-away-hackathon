@@ -349,13 +349,9 @@ def find_nearest_node(lat, lon):
 
 
 def get_travel_time(origin_lat, origin_lon, dest_lat, dest_lon, hour, weather):
-    net = get_network()
-    u = find_nearest_node(origin_lat, origin_lon)
-    v = find_nearest_node(dest_lat, dest_lon)
-    if u is None or v is None:
-        return math.inf
-    dist, _, _ = dijkstra(net["graph"], u, v, hour, weather)
-    return dist
+    from data.road_network import get_travel_time as osmnx_get_travel_time
+    traffic_f = _traffic_factor(hour) * _weather_factor(weather)
+    return osmnx_get_travel_time(origin_lat, origin_lon, dest_lat, dest_lon, traffic_f)
 
 
 def plot_road_network(highlight_path=None, highlight_stations=None, save_path=None):

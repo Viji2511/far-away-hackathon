@@ -64,15 +64,15 @@ def main():
 
     separator("LAYER 4 - Dispatch Optimization (MILP + RL)")
     from optimization.dispatch_optimizer import (
-        DispatchEnvironment, QLearningAgent, MILPDispatcher, DispatchOptimizer
+        FireDispatchEnv, QLearningAgent, MILPDispatcher, DispatchOptimizer
     )
-    env = DispatchEnvironment(n_appliances=20)
+    env = FireDispatchEnv(n_appliances=20)
     agent = QLearningAgent(env)
     rewards = agent.train(n_episodes=3000)
     agent.save()
     milp = MILPDispatcher(predictor=predictor)
     optimizer = DispatchOptimizer(milp, agent)
-    print(f"  RL training complete. Final avg reward: {sum(rewards[-500:]) / 500:.2f}")
+    print(f"  RL training complete. Final avg reward: {sum(rewards[-100:]) / 100:.2f}")
 
     separator("LAYER 5 - Dispatcher Interface & Simulation Evaluation")
     from simulation.fire_service_sim import run_comparison

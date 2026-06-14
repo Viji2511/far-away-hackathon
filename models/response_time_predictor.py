@@ -7,7 +7,7 @@ Gradient Boosting models to predict:
   3. Travel Time
 
 Then combines them to estimate Total Response Time with probabilistic
-confidence intervals using conformal prediction.
+confidence intervals using conformal prediction via MAPIE.
 """
 
 import numpy as np
@@ -52,7 +52,7 @@ TRAVEL_FEATURES = [
 class ResponseTimePredictor:
     """
     Predicts fire appliance response time broken into 3 sub-components.
-    Provides probabilistic estimates via conformal prediction.
+    Provides probabilistic estimates via conformal prediction using MAPIE.
     """
 
     def __init__(self):
@@ -67,14 +67,13 @@ class ResponseTimePredictor:
             subsample=0.8,
             random_state=42,
         )
-        self.model_call    = GradientBoostingRegressor(**gb_params)
-        self.model_turnout = GradientBoostingRegressor(**gb_params)
-        self.model_travel  = GradientBoostingRegressor(**gb_params)
+        self.base_call    = GradientBoostingRegressor(**gb_params)
+        self.base_turnout = GradientBoostingRegressor(**gb_params)
+        self.base_travel  = GradientBoostingRegressor(**gb_params)
 
-        # Conformal prediction calibration residuals
-        self._cal_residuals_call    = None
-        self._cal_residuals_turnout = None
-        self._cal_residuals_travel  = None
+        self.model_call    = None
+        self.model_turnout = None
+        self.model_travel  = None
         self._trained = False
 
     # ── Preprocessing ─────────────────────────────────────────────────────────
@@ -84,7 +83,7 @@ class ResponseTimePredictor:
         return df
 
     def fit(self, df: pd.DataFrame) -> dict:
-        """Train all three sub-models and calibrate conformal intervals."""
+        """Train all three sub-models and calibrate conformal intervals using MAPIE."""
         df = df.copy()
         self.le_incident.fit(df["incident_type"])
         df["incident_type_enc"] = self.le_incident.transform(df["incident_type"])
@@ -92,30 +91,36 @@ class ResponseTimePredictor:
         # Train / calibration split (80 / 20)
         train_df, cal_df = train_test_split(df, test_size=0.2, random_state=42)
 
+        from mapie.regression import SplitConformalRegressor
+
         metrics = {}
-        for name, model, features, target in [
-            ("call_handling", self.model_call,    CALL_FEATURES,    "call_handling_time"),
-            ("turnout",       self.model_turnout,  TURNOUT_FEATURES, "turnout_time"),
-            ("travel",        self.model_travel,   TRAVEL_FEATURES,  "travel_time"),
+        for name, base_model, features, target in [
+            ("call_handling", self.base_call,    CALL_FEATURES,    "call_handling_time"),
+            ("turnout",       self.base_turnout,  TURNOUT_FEATURES, "turnout_time"),
+            ("travel",        self.base_travel,   TRAVEL_FEATURES,  "travel_time"),
         ]:
             X_tr = train_df[features]
             y_tr = train_df[target]
             X_cal = cal_df[features]
             y_cal = cal_df[target]
 
-            model.fit(X_tr, y_tr)
-            preds_cal = model.predict(X_cal)
-            residuals = np.abs(y_cal.values - preds_cal)
+            base_model.fit(X_tr, y_tr)
+            
+            mapie = SplitConformalRegressor(estimator=base_model, prefit=True)
+            mapie.conformalize(X_cal, y_cal)
 
             if name == "call_handling":
-                self._cal_residuals_call    = residuals
+                self.model_call = mapie
             elif name == "turnout":
-                self._cal_residuals_turnout = residuals
+                self.model_turnout = mapie
             else:
-                self._cal_residuals_travel  = residuals
+                self.model_travel = mapie
+
+            preds_cal = mapie.predict(X_cal)
+            preds_cal = np.ravel(preds_cal)
 
             # CV metrics on training set
-            cv_mae = -cross_val_score(model, X_tr, y_tr, cv=5,
+            cv_mae = -cross_val_score(base_model, X_tr, y_tr, cv=5,
                                        scoring="neg_mean_absolute_error").mean()
             cal_mae = mean_absolute_error(y_cal, preds_cal)
             cal_r2  = r2_score(y_cal, preds_cal)
@@ -139,33 +144,48 @@ class ResponseTimePredictor:
           - call_handling_pred, turnout_pred, travel_pred (point estimates)
           - total_pred (sum)
           - total_low, total_high (conformal prediction interval)
+          - y_pred (point estimate), y_pred_lower, y_pred_upper (interval bounds)
         """
         if not self._trained:
             self._load()
 
         X = self._encode(X)
+        
+        self.model_call.confidence_level = confidence
+        self.model_turnout.confidence_level = confidence
+        self.model_travel.confidence_level = confidence
 
-        call_pred    = self.model_call.predict(X[CALL_FEATURES])
-        turnout_pred = self.model_turnout.predict(X[TURNOUT_FEATURES])
-        travel_pred  = self.model_travel.predict(X[TRAVEL_FEATURES])
+        call_pred, call_pis = self.model_call.predict_interval(X[CALL_FEATURES])
+        turnout_pred, turnout_pis = self.model_turnout.predict_interval(X[TURNOUT_FEATURES])
+        travel_pred, travel_pis = self.model_travel.predict_interval(X[TRAVEL_FEATURES])
+
+        call_pred = np.ravel(call_pred)
+        turnout_pred = np.ravel(turnout_pred)
+        travel_pred = np.ravel(travel_pred)
+
+        call_low = np.ravel(call_pis[:, 0, 0] if call_pis.ndim == 3 else call_pis[:, 0])
+        call_high = np.ravel(call_pis[:, 1, 0] if call_pis.ndim == 3 else call_pis[:, 1])
+
+        turnout_low = np.ravel(turnout_pis[:, 0, 0] if turnout_pis.ndim == 3 else turnout_pis[:, 0])
+        turnout_high = np.ravel(turnout_pis[:, 1, 0] if turnout_pis.ndim == 3 else turnout_pis[:, 1])
+
+        travel_low = np.ravel(travel_pis[:, 0, 0] if travel_pis.ndim == 3 else travel_pis[:, 0])
+        travel_high = np.ravel(travel_pis[:, 1, 0] if travel_pis.ndim == 3 else travel_pis[:, 1])
 
         total_pred = call_pred + turnout_pred + travel_pred
-
-        # Conformal prediction intervals at requested confidence level
-        alpha = 1 - confidence
-        q_call    = np.quantile(self._cal_residuals_call,    1 - alpha / 3)
-        q_turnout = np.quantile(self._cal_residuals_turnout, 1 - alpha / 3)
-        q_travel  = np.quantile(self._cal_residuals_travel,  1 - alpha / 3)
-
-        total_margin = q_call + q_turnout + q_travel
+        total_low = call_low + turnout_low + travel_low
+        total_high = call_high + turnout_high + travel_high
 
         results = pd.DataFrame({
             "call_handling_pred": np.round(call_pred, 1),
             "turnout_pred":       np.round(turnout_pred, 1),
             "travel_pred":        np.round(travel_pred, 1),
             "total_pred":         np.round(total_pred, 1),
-            "total_low":          np.round(np.maximum(0, total_pred - total_margin), 1),
-            "total_high":         np.round(total_pred + total_margin, 1),
+            "total_low":          np.round(np.maximum(0, total_low), 1),
+            "total_high":         np.round(total_high, 1),
+            "y_pred":             np.round(total_pred, 1),
+            "y_pred_lower":       np.round(np.maximum(0, total_low), 1),
+            "y_pred_upper":       np.round(total_high, 1),
             "confidence":         confidence,
         })
         return results
@@ -181,9 +201,9 @@ class ResponseTimePredictor:
         """Return top features for each sub-model."""
         out = {}
         for name, model, features in [
-            ("call_handling", self.model_call,    CALL_FEATURES),
-            ("turnout",       self.model_turnout,  TURNOUT_FEATURES),
-            ("travel",        self.model_travel,   TRAVEL_FEATURES),
+            ("call_handling", self.base_call,    CALL_FEATURES),
+            ("turnout",       self.base_turnout,  TURNOUT_FEATURES),
+            ("travel",        self.base_travel,   TRAVEL_FEATURES),
         ]:
             imp = model.feature_importances_
             ranked = sorted(zip(features, imp), key=lambda x: -x[1])
@@ -245,7 +265,7 @@ def train_and_evaluate():
     print(f"  Call handling : {result['call_handling_pred']}s")
     print(f"  Turnout time  : {result['turnout_pred']}s")
     print(f"  Travel time   : {result['travel_pred']}s")
-    print(f"  ─────────────────────────────")
+    print("  -----------------------------")
     total_min = result['total_pred'] / 60
     low_min   = result['total_low']  / 60
     high_min  = result['total_high'] / 60
