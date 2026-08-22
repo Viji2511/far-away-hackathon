@@ -34,7 +34,7 @@ jobs:
       - name: Start FastAPI Backend
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          LLM_MODEL: gemini-1.5-flash
         run: |
           nohup uvicorn interface.app:app --host 127.0.0.1 --port 8000 > fastapi.log 2>&1 &
           # Poll FastAPI server until it responds or timeout (15s)
