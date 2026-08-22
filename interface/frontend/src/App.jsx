@@ -64,6 +64,7 @@ export default function App() {
   const [activeSidebarTab, setActiveSidebarTab] = useState("map"); // 'map', 'fleet', 'settings'
   const [filterAvailableOnly, setFilterAvailableOnly] = useState(false);
   const [wsStatus, setWsStatus] = useState("OFFLINE");
+  const [simError, setSimError] = useState(null);
 
   const mapContainer = useRef(null);
   const map = useRef(null);
@@ -241,6 +242,9 @@ export default function App() {
           setActiveEscalation(null);
           clearUncertaintyRadius();
         }
+      } else if (data.type === "simulation_error") {
+        setSimError(data.message);
+        setSimRunning(false);
       }
     };
 
@@ -611,14 +615,16 @@ export default function App() {
                           <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
                             <span>ID: {inc.incident_id}</span>
                             <span className={`capitalize font-bold flex items-center gap-1 ${
-                              inc.status === "escalated" ? "text-amber-600" :
-                              inc.status === "dispatched" ? "text-emerald-600" : "text-sky-600"
+                              inc.status === "escalated"        ? "text-amber-600"  :
+                              inc.status === "dispatched"       ? "text-emerald-600" :
+                              inc.status === "no_unit_available" ? "text-orange-500" : "text-sky-600"
                             }`}>
                               <span className={`w-1.5 h-1.5 rounded-full inline-block ${
-                                inc.status === "escalated" ? "bg-amber-500" :
-                                inc.status === "dispatched" ? "bg-emerald-500" : "bg-sky-500"
+                                inc.status === "escalated"        ? "bg-amber-500"  :
+                                inc.status === "dispatched"       ? "bg-emerald-500" :
+                                inc.status === "no_unit_available" ? "bg-orange-500" : "bg-sky-500"
                               }`}></span>
-                              {inc.status}
+                              {inc.status === "no_unit_available" ? "NO UNIT" : inc.status}
                             </span>
                           </div>
                         </div>
@@ -783,6 +789,18 @@ export default function App() {
 
         {/* Map Container */}
         <div ref={mapContainer} className="flex-1 h-full w-full" />
+
+        {/* Simulation Error Banner */}
+        {simError && (
+          <div className="absolute top-20 left-4 right-4 z-20 flex items-center justify-between gap-3 bg-rose-600 text-white text-xs font-mono font-bold px-4 py-2.5 rounded-xl shadow-lg">
+            <span>⚠ Simulation error: {simError}</span>
+            <button
+              onClick={() => setSimError(null)}
+              className="ml-2 text-white/80 hover:text-white font-black text-sm leading-none cursor-pointer"
+              aria-label="Dismiss error"
+            >✕</button>
+          </div>
+        )}
 
         {/* 4. METRICS / XAI DISPLAY ROW (Embedded Overlay HUD - Screenshot 2 Cards) */}
         {selectedIncident ? (

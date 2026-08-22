@@ -385,6 +385,13 @@ async def websocket_endpoint(websocket: WebSocket):
         print("[WS] Client disconnected.")
     except Exception as e:
         print(f"[WS] Connection error: {e}")
+        try:
+            await websocket.send_text(json.dumps({
+                "type": "simulation_error",
+                "message": str(e)
+            }))
+        except Exception:
+            pass  # socket may already be dead — ignore send failure
 
 async def run_simulation_loop(websocket: WebSocket, scenario: str):
     # Initialize variables for the simulation
@@ -451,55 +458,67 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
         # Step the optimization for pending incidents
         for inc in sim_incidents:
             if inc["status"] == "pending":
-                # Run optimizer recommendation
-                n_needed = 2 if inc["severity"] >= 3 else 1
-                req_types = ["Hazmat Unit"] if "Hazmat" in inc["type"] else ["Water Tender"]
-                
-                # Degraded road network for cyclone increases travel times
-                weather_factor = 2.0 if scenario == "cyclone" else 1.0
-                tod_factor = 1.8 if scenario == "cyclone" else 1.0
-                
-                sim_inc_obj = Incident(
-                    incident_id=inc["incident_id"],
-                    district="Chennai",
-                    incident_type=inc["type"],
-                    severity=inc["severity"],
-                    appliances_needed=n_needed,
-                    required_types=req_types,
-                    latitude=inc["lat"],
-                    longitude=inc["lon"],
-                    is_urban=True,
-                    is_industrial=int("industrial" in inc["type"].lower() or "hazmat" in inc["type"].lower()),
-                    incident_hour=18,
-                    weather_factor=weather_factor,
-                    tod_factor=tod_factor
-                )
-                
-                rec = get_optimizer().recommend(sim_inc_obj, sim_fleet)
-                
-                # Attach travel time estimates and confidence intervals to incident
-                inc["predicted_rt"] = round(rec.predicted_response_time / 60, 1)
-                inc["ci_lower"] = round(rec.confidence_interval[0] / 60, 1)
-                inc["ci_upper"] = round(rec.confidence_interval[1] / 60, 1)
-                
-                # Check for escalation
-                if rec.should_escalate:
-                    inc["status"] = "escalated"
-                    inc["reason"] = rec.escalation_reason
-                    inc["trigger_type"] = rec.escalation_trigger
-                    inc["recommended_units"] = rec.recommended_appliances
-                else:
-                    # Dispatch
-                    inc["status"] = "dispatched"
-                    inc["recommended_units"] = rec.recommended_appliances
-                    for unit_id in rec.recommended_appliances:
-                        for u in sim_fleet:
-                            if u.appliance_id == unit_id:
-                                u.available = False
-                                u.eta_return = rec.predicted_response_time + 1200.0
-                                # Move to incident site
-                                u.latitude = inc["lat"]
-                                u.longitude = inc["lon"]
+                try:
+                    # Run optimizer recommendation
+                    n_needed = 2 if inc["severity"] >= 3 else 1
+                    req_types = ["Hazmat Unit"] if "Hazmat" in inc["type"] else ["Water Tender"]
+                    
+                    # Degraded road network for cyclone increases travel times
+                    weather_factor = 2.0 if scenario == "cyclone" else 1.0
+                    tod_factor = 1.8 if scenario == "cyclone" else 1.0
+                    
+                    sim_inc_obj = Incident(
+                        incident_id=inc["incident_id"],
+                        district="Chennai",
+                        incident_type=inc["type"],
+                        severity=inc["severity"],
+                        appliances_needed=n_needed,
+                        required_types=req_types,
+                        latitude=inc["lat"],
+                        longitude=inc["lon"],
+                        is_urban=True,
+                        is_industrial=int("industrial" in inc["type"].lower() or "hazmat" in inc["type"].lower()),
+                        incident_hour=18,
+                        weather_factor=weather_factor,
+                        tod_factor=tod_factor
+                    )
+                    
+                    rec = get_optimizer().recommend(sim_inc_obj, sim_fleet)
+                    
+                    # Attach travel time estimates and confidence intervals to incident
+                    inc["predicted_rt"] = round(rec.predicted_response_time / 60, 1)
+                    inc["ci_lower"] = round(rec.confidence_interval[0] / 60, 1)
+                    inc["ci_upper"] = round(rec.confidence_interval[1] / 60, 1)
+                    
+                    # Check for escalation
+                    if rec.should_escalate:
+                        inc["status"] = "escalated"
+                        inc["reason"] = rec.escalation_reason
+                        inc["trigger_type"] = rec.escalation_trigger
+                        inc["recommended_units"] = rec.recommended_appliances
+                    elif not rec.recommended_appliances:
+                        # No units available to dispatch
+                        inc["status"] = "no_unit_available"
+                        inc["recommended_units"] = []
+                    else:
+                        # Dispatch
+                        inc["status"] = "dispatched"
+                        inc["recommended_units"] = rec.recommended_appliances
+                        for unit_id in rec.recommended_appliances:
+                            for u in sim_fleet:
+                                if u.appliance_id == unit_id:
+                                    u.available = False
+                                    u.eta_return = rec.predicted_response_time + 1200.0
+                                    # Move to incident site
+                                    u.latitude = inc["lat"]
+                                    u.longitude = inc["lon"]
+
+                except Exception as e:
+                    print(f"[SIM] Optimizer failed for {inc['incident_id']}: {e}")
+                    inc["status"] = "pending"
+                    inc["predicted_rt"] = None
+                    continue
+
 
         # Build GeoJSON coverage map for simulation
         features = []
