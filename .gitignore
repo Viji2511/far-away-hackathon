@@ -50,3 +50,5 @@ Thumbs.db
 *.sw?
 pyrefly.toml
 
+# Handoff files
+handoffs/
