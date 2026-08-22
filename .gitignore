@@ -23,6 +23,10 @@ interface/frontend/dist/
 interface/frontend/.env
 interface/frontend/.env.local
 
+# API Keys & Local Secrets
+.env
+.env.local
+
 # Project-Specific Generated Data & Caches
 outputs/
 logs/
@@ -44,3 +48,5 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+pyrefly.toml
+

@@ -1,0 +1,71 @@
+name: AI Handoff System (Phase 3)
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  generate-handoff:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Start FastAPI Backend
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+        run: |
+          nohup uvicorn interface.app:app --host 127.0.0.1 --port 8000 > fastapi.log 2>&1 &
+          # Poll FastAPI server until it responds or timeout (15s)
+          echo "Waiting for FastAPI server to start..."
+          for i in {1..15}; do
+            if curl -s http://127.0.0.1:8000/api/handoff/generate --request POST --data '{}' > /dev/null; then
+              echo "FastAPI server is up and running!"
+              break
+            fi
+            sleep 1
+          done
+        shell: bash
+
+      - name: Collect Context and Generate Handoff Note
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CREATE_FOLLOWUP_ISSUES: ${{ vars.CREATE_FOLLOWUP_ISSUES || 'false' }}
+          # Pass keys directly to CLI step as well in case of direct local fallback
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+        run: |
+          python scripts/handoff/cli.py \
+            --output-context handoff_context.json \
+            --output-handoff handoff.json \
+            --api-url http://127.0.0.1:8000/api/handoff/generate
+
+      - name: Upload Handoff Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: handoff-artifacts
+          path: |
+            handoff_context.json
+            handoff.json
+          retention-days: 7

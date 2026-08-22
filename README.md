@@ -95,3 +95,38 @@ fire_dispatch/
 ├── main.py                      # Master pipeline training script
 └── requirements.md              # Project python package list
 ```
+
+---
+
+## 🤖 AI Development Handoff System
+
+An automated, non-blocking AI-assisted developer workflow that detects code changes, generates structured handoff notes using LLMs, and updates GitHub pull request comment states and issue trackers.
+
+### 1. Architectural Pipeline
+```
+Developer pushes code / updates PR
+        ↓
+GitHub Action (handoff.yml)
+        ↓
+HandoffContext (unified diffs, commit metadata, PR title)
+        ↓
+Handoff Generation Service (FastAPI /api/handoff/generate)
+        ↓
+LLMService (Gemini / OpenAI structured response schema)
+        ↓
+Structured Handoff Note (Summary, Complete, Unresolved, Risks, Owner)
+        ↓
+GitHub Integration (Idempotent comment on PR & Follow-up Issue creation)
+```
+
+### 2. Features & Capabilities
+* **Idempotent Comments**: Puts a single comment pinned by a hidden HTML marker `<!-- AI-HANDOFF -->` on PRs and updates it in place when new commits are pushed, avoiding spam.
+* **Follow-up Issue Integration**: Automatically generates follow-up tasks linked back to the PR if unresolved work is detected and `CREATE_FOLLOWUP_ISSUES=true` is enabled. It performs duplicate checking against existing issues to prevent double-logging.
+* **Handoff History Log**: Persists generated handoff notes in a lightweight database (`logs/handoff_history.json`).
+* **Handoff Dashboard Panel**: Includes a premium interactive tab **Handoff** in the operations sidebar to inspect logs and see details of recent handoffs.
+
+### 3. Local Verification & Tests
+To run the automated tests for the handoff collector, LLM service, and GitHub API clients:
+```bash
+python -m unittest discover -s scripts/handoff/tests -p "test_*.py"
+```
