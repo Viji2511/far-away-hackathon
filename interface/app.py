@@ -45,6 +45,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent if "__file__" in locals() else
 LOGS_DIR = BASE_DIR / "logs"
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 OVERRIDES_PATH = LOGS_DIR / "overrides.jsonl"
+HANDOFFS_PATH = LOGS_DIR / "handoffs.jsonl"
 
 # -- Lazy-loaded singletons (initialised on first request, not at startup) ------
 # This keeps cold-start RAM under 512 MB so the app runs on free-tier hosts.
@@ -163,6 +164,14 @@ class OverrideRequest(BaseModel):
     incident_id: str
     approved_by: str
     trigger_type: Optional[str] = None
+
+class HandoffNoteRequest(BaseModel):
+    incident_id: str
+    prepared_by: str
+    handoff_to: Optional[str] = None
+    unresolved_follow_up: Optional[str] = None
+    due_by: Optional[str] = None
+    incident_snapshot: Optional[Dict] = None
 
 # -- Routes ---------------------------------------------------------------------
 
@@ -367,6 +376,79 @@ def override_dispatch(req: OverrideRequest):
     return {"success": True, "message": "Override logged successfully."}
 
 
+@app.post("/handoff-note")
+def create_handoff_note(req: HandoffNoteRequest):
+    """Create an auditable closure note without silently dropping unresolved work."""
+    incident = next((i for i in ACTIVE_INCIDENTS if i["incident_id"] == req.incident_id), None)
+    incident = incident or req.incident_snapshot or {"incident_id": req.incident_id}
+
+    recipient = (req.handoff_to or "").strip()
+    follow_up = (req.unresolved_follow_up or "").strip()
+    due_by = (req.due_by or "").strip()
+    prepared_by = req.prepared_by.strip() or "Unidentified dispatcher"
+    units = ", ".join(incident.get("recommended_units", [])) or "No unit recorded"
+    incident_type = incident.get("type", "Incident details unavailable")
+    location = "Unknown location"
+    if incident.get("lat") is not None and incident.get("lon") is not None:
+        location = f"{incident['lat']:.4f}, {incident['lon']:.4f}"
+
+    exceptions = []
+    if follow_up and not recipient:
+        exceptions.append("Unresolved follow-up has no accountable recipient.")
+    if follow_up and not due_by:
+        exceptions.append("Unresolved follow-up has no due time.")
+    if not follow_up:
+        follow_up = "None recorded; receiving role to confirm final scene clearance."
+
+    handoff_status = "BLOCKED - ACTION REQUIRED" if exceptions else "READY FOR HANDOFF"
+    exception_text = "\n".join(f"- {item}" for item in exceptions) or "- None"
+    note = f"""CLEAN CLOSURE / HANDOFF NOTE
+Incident: {req.incident_id} | {incident_type}
+Status: {handoff_status}
+Prepared by: {prepared_by} at {datetime.now().strftime('%Y-%m-%d %H:%M')}
+
+CURRENT STATE
+- Location: {location}
+- Incident status: {incident.get('status', 'unknown')}
+- Assigned units: {units}
+
+UNRESOLVED FOLLOW-UP
+- Action: {follow_up}
+- Owner: {recipient or 'UNASSIGNED'}
+- Due by: {due_by or 'NOT SET'}
+
+EXCEPTIONS / ESCALATION
+{exception_text}
+
+HANDOFF ACCEPTANCE
+Recipient: {recipient or 'UNASSIGNED'}
+Acceptance: Pending acknowledgement
+"""
+    log_entry = {
+        "timestamp": datetime.now().isoformat(),
+        "incident_id": req.incident_id,
+        "prepared_by": prepared_by,
+        "handoff_to": recipient or None,
+        "unresolved_follow_up": follow_up,
+        "due_by": due_by or None,
+        "status": handoff_status,
+        "exceptions": exceptions,
+    }
+    try:
+        with open(HANDOFFS_PATH, "a") as f:
+            f.write(json.dumps(log_entry) + "\n")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to log handoff note: {e}")
+
+    return {
+        "success": True,
+        "handoff_status": handoff_status,
+        "requires_attention": bool(exceptions),
+        "exceptions": exceptions,
+        "note": note,
+    }
+
+
 # -- WebSocket Simulation Server ------------------------------------------------
 
 @app.websocket("/ws")
@@ -497,9 +579,8 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
                             if u.appliance_id == unit_id:
                                 u.available = False
                                 u.eta_return = rec.predicted_response_time + 1200.0
-                                # Move to incident site
-                                u.latitude = inc["lat"]
-                                u.longitude = inc["lon"]
+                                # Keep marker positions stable until route progress is modeled.
+                                # This simulator currently tracks dispatch state and ETA only.
 
         # Build GeoJSON coverage map for simulation
         features = []

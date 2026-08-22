@@ -73,6 +73,10 @@ The interface has been redesigned to resemble a modern fleet logistics control p
 * **Light Map Style**: Integrates **CartoDB Positron** map styling with custom numbered circular route checkpoints.
 * **Operational HUD**: Displays Conformal Prediction ranges (e.g. `8.2 – 10.4 min`), SHAP-driven explainable AI (XAI) text, and dynamic KPI grid counters for utilization percentage and fleet tracking.
 
+### Clean Closure and Handoff
+
+Select an incident and use **Create Clean Closure Note** to assign unfinished work to the next role. The API records the generated note in `logs/handoffs.jsonl`. A note is marked `READY FOR HANDOFF` when the recipient and due time are provided; it becomes `BLOCKED - ACTION REQUIRED` when unresolved work lacks either. The reusable format is in [CLEAN_CLOSURE_TEMPLATE.md](CLEAN_CLOSURE_TEMPLATE.md).
+
 ---
 
 ## 📂 Project Structure

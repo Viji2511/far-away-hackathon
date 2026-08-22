@@ -23,7 +23,8 @@ import {
   Map as MapIcon,
   Shield,
   Layers,
-  Calendar
+  Calendar,
+  FileText
 } from "lucide-react";
 
 const getBackendUrls = () => {
@@ -33,6 +34,7 @@ const getBackendUrls = () => {
     const wsBase = httpBase.replace(/^http/, "ws");
     return {
       http: `${httpBase}/override`,
+      handoff: `${httpBase}/handoff-note`,
       ws: `${wsBase}/ws`
     };
   }
@@ -46,6 +48,7 @@ const getBackendUrls = () => {
   const wsProtocol = protocol === "https:" ? "wss:" : "ws:";
   return {
     http: `${protocol}//${hostWithPort}/override`,
+    handoff: `${protocol}//${hostWithPort}/handoff-note`,
     ws: `${wsProtocol}//${hostWithPort}/ws`
   };
 };
@@ -64,11 +67,15 @@ export default function App() {
   const [activeSidebarTab, setActiveSidebarTab] = useState("map"); // 'map', 'fleet', 'settings'
   const [filterAvailableOnly, setFilterAvailableOnly] = useState(false);
   const [wsStatus, setWsStatus] = useState("OFFLINE");
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffForm, setHandoffForm] = useState({ handoffTo: "Station Officer", followUp: "Confirm scene clearance and return unit status.", dueBy: "End of current shift" });
+  const [handoffResult, setHandoffResult] = useState(null);
+  const [handoffError, setHandoffError] = useState("");
 
   const mapContainer = useRef(null);
   const map = useRef(null);
   const socket = useRef(null);
-  const markersRef = useRef([]);
+  const markersRef = useRef(new Map());
 
   // Initialize Maplibre Map with Positron Light Theme
   useEffect(() => {
@@ -149,36 +156,50 @@ export default function App() {
   useEffect(() => {
     if (!map.current) return;
 
-    // Clear old markers
-    markersRef.current.forEach(m => m.remove());
-    markersRef.current = [];
+    const activeMarkerIds = new Set();
+    const upsertMarker = (markerId, coordinates, signature, html, incident) => {
+      activeMarkerIds.add(markerId);
+      const existing = markersRef.current.get(markerId);
+      if (existing) {
+        if (existing.signature !== signature) {
+          existing.element.innerHTML = html;
+          existing.signature = signature;
+        }
+        if (existing.coordinates[0] !== coordinates[0] || existing.coordinates[1] !== coordinates[1]) {
+          existing.marker.setLngLat(coordinates);
+          existing.coordinates = coordinates;
+        }
+        if (incident) existing.element.incidentData = incident;
+        return;
+      }
+
+      const element = document.createElement("div");
+      element.innerHTML = html;
+      if (incident) {
+        element.incidentData = incident;
+        element.addEventListener("click", () => setSelectedIncident(element.incidentData));
+      }
+      const marker = new maplibregl.Marker({ element }).setLngLat(coordinates).addTo(map.current);
+      markersRef.current.set(markerId, { marker, element, signature, coordinates });
+    };
 
     // Add unit markers (styled as clean grey circles with white index, matching Dribbble)
     units.forEach(u => {
-      const el = document.createElement("div");
-      el.className = `w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white font-mono font-bold text-[9px] transition-all duration-300 ${
+      const html = `<div class="w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white font-mono font-bold text-[9px] ${
         u.available 
           ? "bg-slate-900 hover:bg-slate-800 hover:scale-110" 
           : "bg-slate-300 text-slate-650 opacity-60 border-dashed"
-      }`;
-      
-      el.innerHTML = `<span title="Unit: ${u.unit_id} (${u.appliance_type})">${u.unit_id.replace("APP", "")}</span>`;
-      
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([u.lon, u.lat])
-        .addTo(map.current);
-      markersRef.current.push(marker);
+      }"><span title="Unit: ${u.unit_id} (${u.appliance_type})">${u.unit_id.replace("APP", "")}</span></div>`;
+      upsertMarker(`unit-${u.unit_id}`, [u.lon, u.lat], `${u.available}-${u.appliance_type}`, html);
     });
 
     // Add incident markers (styled as dark circular markers with fire icons/numbers)
     incidents.forEach(inc => {
       if (inc.status === "resolved") return;
-      const el = document.createElement("div");
-      
       const pulseColor = inc.status === "escalated" ? "bg-amber-400" : "bg-rose-500";
       const iconBg = inc.status === "escalated" ? "bg-amber-500" : "bg-rose-600";
       
-      el.innerHTML = `
+      const html = `
         <div class="relative w-8 h-8 flex items-center justify-center cursor-pointer">
           <div class="absolute inset-0 rounded-full ${pulseColor} animate-ping opacity-20"></div>
           <div class="relative w-6 h-6 rounded-full ${iconBg} border border-white flex items-center justify-center text-white shadow shadow-black/10">
@@ -188,15 +209,14 @@ export default function App() {
           </div>
         </div>
       `;
+      upsertMarker(`incident-${inc.incident_id}`, [inc.lon, inc.lat], `${inc.status}-${inc.severity}`, html, inc);
+    });
 
-      el.addEventListener("click", () => {
-        setSelectedIncident(inc);
-      });
-
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([inc.lon, inc.lat])
-        .addTo(map.current);
-      markersRef.current.push(marker);
+    markersRef.current.forEach((entry, markerId) => {
+      if (!activeMarkerIds.has(markerId)) {
+        entry.marker.remove();
+        markersRef.current.delete(markerId);
+      }
     });
   }, [units, incidents]);
 
@@ -366,6 +386,36 @@ export default function App() {
       }
     } catch (e) {
       console.error("Override submission failed:", e);
+    }
+  };
+
+  const openHandoff = () => {
+    setHandoffOpen(true);
+    setHandoffResult(null);
+    setHandoffError("");
+  };
+
+  const generateHandoffNote = async () => {
+    if (!selectedIncident) return;
+    setHandoffError("");
+    try {
+      const res = await fetch(getBackendUrls().handoff, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          incident_id: selectedIncident.incident_id,
+          prepared_by: dispatcherName,
+          handoff_to: handoffForm.handoffTo,
+          unresolved_follow_up: handoffForm.followUp,
+          due_by: handoffForm.dueBy,
+          incident_snapshot: selectedIncident
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.detail || "Could not generate the handoff note.");
+      setHandoffResult(data);
+    } catch (error) {
+      setHandoffError(error.message || "Could not generate the handoff note.");
     }
   };
 
@@ -788,7 +838,7 @@ export default function App() {
         {selectedIncident ? (
           
           /* DECISION INSIGHT CARD - White Rounded Elegant Dribbble Style */
-          <div className="absolute bottom-6 left-6 right-6 bg-white border border-slate-200 rounded-2xl shadow-xl p-5 flex flex-col md:flex-row gap-5 max-w-4xl mx-auto z-10 transition-all duration-200 animate-scale-up">
+          <div className="absolute bottom-6 left-6 right-6 bg-white border border-slate-200 rounded-2xl shadow-xl p-5 flex flex-col md:flex-row md:flex-wrap gap-5 max-w-4xl mx-auto z-10 transition-all duration-200 animate-scale-up">
             
             {/* Segment 1: Prediction parameters */}
             <div className="flex-1 flex flex-col gap-3 font-mono">
@@ -888,7 +938,45 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              <button
+                onClick={openHandoff}
+                className="mt-3 w-full py-2 border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-[10px] font-bold font-mono uppercase transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Create Clean Closure Note
+              </button>
             </div>
+
+            {handoffOpen && (
+              <section className="w-full border-t border-slate-200 pt-4 font-mono">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[9px] uppercase font-bold tracking-wider text-slate-500">Clean Closure & Handoff</span>
+                  {handoffResult && <span className={`text-[8px] font-bold px-2 py-1 rounded-full ${handoffResult.requires_attention ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>{handoffResult.handoff_status}</span>}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <label className="text-[9px] text-slate-500 font-bold">RECIPIENT / ROLE
+                    <input value={handoffForm.handoffTo} onChange={e => setHandoffForm({ ...handoffForm, handoffTo: e.target.value })} className="mt-1 w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-400" placeholder="Station Officer" />
+                  </label>
+                  <label className="text-[9px] text-slate-500 font-bold">UNRESOLVED FOLLOW-UP
+                    <input value={handoffForm.followUp} onChange={e => setHandoffForm({ ...handoffForm, followUp: e.target.value })} className="mt-1 w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-400" placeholder="Specific next action" />
+                  </label>
+                  <label className="text-[9px] text-slate-500 font-bold">DUE BY
+                    <input value={handoffForm.dueBy} onChange={e => setHandoffForm({ ...handoffForm, dueBy: e.target.value })} className="mt-1 w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-400" placeholder="Date and time" />
+                  </label>
+                </div>
+                <div className="flex items-center gap-3 mt-3">
+                  <button onClick={generateHandoffNote} className="py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer">Generate Note</button>
+                  {handoffError && <span className="text-[10px] text-rose-600">{handoffError}</span>}
+                </div>
+                {handoffResult && (
+                  <div className={`mt-3 border rounded-lg p-3 ${handoffResult.requires_attention ? "bg-rose-50 border-rose-200" : "bg-emerald-50 border-emerald-200"}`}>
+                    {handoffResult.exceptions?.length > 0 && <p className="text-[10px] font-bold text-rose-700 mb-2">Action required: {handoffResult.exceptions.join(" ")}</p>}
+                    <pre className="whitespace-pre-wrap text-[10px] leading-relaxed text-slate-700 font-mono m-0">{handoffResult.note}</pre>
+                  </div>
+                )}
+              </section>
+            )}
 
           </div>
 
