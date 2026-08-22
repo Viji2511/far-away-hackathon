@@ -26,6 +26,30 @@ import {
   Calendar
 } from "lucide-react";
 
+const getBackendUrls = () => {
+  const envUrl = import.meta.env.VITE_API_URL;
+  if (envUrl) {
+    const httpBase = envUrl.replace(/\/$/, "");
+    const wsBase = httpBase.replace(/^http/, "ws");
+    return {
+      http: `${httpBase}/override`,
+      ws: `${wsBase}/ws`
+    };
+  }
+  const hostName = window.location.hostname || "localhost";
+  let port = window.location.port;
+  if (port === "5173") {
+    port = "8000";
+  }
+  const hostWithPort = port ? `${hostName}:${port}` : hostName;
+  const protocol = window.location.protocol;
+  const wsProtocol = protocol === "https:" ? "wss:" : "ws:";
+  return {
+    http: `${protocol}//${hostWithPort}/override`,
+    ws: `${wsProtocol}//${hostWithPort}/ws`
+  };
+};
+
 export default function App() {
   const [scenario, setScenario] = useState("normal");
   const [simRunning, setSimRunning] = useState(false);
@@ -185,7 +209,7 @@ export default function App() {
     setUnits([]);
     setSimRunning(true);
 
-    socket.current = new WebSocket("ws://localhost:8000/ws");
+    socket.current = new WebSocket(getBackendUrls().ws);
 
     socket.current.onopen = () => {
       console.log("WebSocket connected.");
@@ -300,7 +324,7 @@ export default function App() {
 
     // Otherwise fall back to HTTP POST for static incidents
     try {
-      const res = await fetch("http://localhost:8000/override", {
+      const res = await fetch(getBackendUrls().http, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

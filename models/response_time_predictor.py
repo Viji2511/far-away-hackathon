@@ -129,7 +129,7 @@ class ResponseTimePredictor:
                 "cal_mae_seconds": round(cal_mae, 1),
                 "cal_r2": round(cal_r2, 3),
             }
-            print(f"  [{name}] CV MAE={cv_mae:.1f}s  Cal MAE={cal_mae:.1f}s  R²={cal_r2:.3f}")
+            print(f"  [{name}] CV MAE={cv_mae:.1f}s  Cal MAE={cal_mae:.1f}s  R^2={cal_r2:.3f}")
 
         self._trained = True
         self._save()
@@ -240,7 +240,7 @@ def train_and_evaluate():
     print("\n[3/3] Evaluation summary:")
     for comp, m in metrics.items():
         print(f"  {comp:20s}  CV_MAE={m['cv_mae_seconds']}s  "
-              f"Cal_MAE={m['cal_mae_seconds']}s  R²={m['cal_r2']}")
+              f"Cal_MAE={m['cal_mae_seconds']}s  R^2={m['cal_r2']}")
 
     print("\n[4/4] Sample prediction (urban incident, peak hour, heavy rain):")
     sample = {

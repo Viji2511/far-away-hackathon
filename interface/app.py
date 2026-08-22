@@ -18,6 +18,8 @@ from typing import List, Dict, Tuple, Optional
 from pydantic import BaseModel
 
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -617,6 +619,18 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
             pass
         except Exception as e:
             print(f"[WS] Error reading client message: {e}")
+
+# Serve React Frontend Static Files (from /dist folder)
+frontend_dist_path = Path(__file__).resolve().parent / "frontend" / "dist"
+if frontend_dist_path.exists():
+    app.mount("/", StaticFiles(directory=frontend_dist_path, html=True), name="frontend")
+    print(f"[app] Static frontend files mounted from {frontend_dist_path}")
+
+    @app.exception_handler(404)
+    async def not_found_handler(request: Request, exc: Exception):
+        return FileResponse(frontend_dist_path / "index.html")
+else:
+    print(f"[app] Warning: Frontend build directory not found at {frontend_dist_path}. Run 'npm run build' first.")
 
 # -- Entry point ----------------------------------------------------------------
 
