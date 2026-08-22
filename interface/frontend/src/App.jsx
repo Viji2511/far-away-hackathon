@@ -164,7 +164,7 @@ export default function App() {
     units.forEach(u => {
       const className = `w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white font-mono font-bold text-[9px] transition-all duration-300 ${
         u.available
-          ? "bg-slate-900 hover:bg-slate-800 hover:scale-110"
+          ? "bg-slate-900 hover:bg-slate-800"
           : "bg-slate-300 text-slate-650 opacity-60 border-dashed"
       }`;
       const innerHTML = `<span title="Unit: ${u.unit_id} (${u.appliance_type})">${u.unit_id.replace("APP", "")}</span>`;
@@ -229,17 +229,22 @@ export default function App() {
 
     setIncidents([]);
     setUnits([]);
+    setActiveEscalation(null);
+    clearUncertaintyRadius();
     setSimRunning(true);
 
-    socket.current = new WebSocket(getBackendUrls().ws);
+    const nextSocket = new WebSocket(getBackendUrls().ws);
+    socket.current = nextSocket;
 
-    socket.current.onopen = () => {
+    nextSocket.onopen = () => {
+      if (socket.current !== nextSocket) return;
       setWsStatus("ESTABLISHED");
       console.log("WebSocket connected.");
-      socket.current.send(JSON.stringify({ type: "start_simulation", scenario: scenario }));
+      nextSocket.send(JSON.stringify({ type: "start_simulation", scenario: scenario }));
     };
 
-    socket.current.onmessage = (event) => {
+    nextSocket.onmessage = (event) => {
+      if (socket.current !== nextSocket) return;
       const data = JSON.parse(event.data);
       if (data.type === "simulation_step") {
         setUnits(data.units);
@@ -292,13 +297,15 @@ export default function App() {
       }
     };
 
-    socket.current.onclose = () => {
+    nextSocket.onclose = () => {
+      if (socket.current !== nextSocket) return;
       setWsStatus("CLOSED");
       setSimRunning(false);
       console.log("WebSocket closed.");
     };
 
-    socket.current.onerror = () => {
+    nextSocket.onerror = () => {
+      if (socket.current !== nextSocket) return;
       setWsStatus("CLOSED");
     };
   };

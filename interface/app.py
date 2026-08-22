@@ -602,7 +602,7 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
         
         # Instead of a flat sleep, wait for potential client override messages for 2.0s
         try:
-            data = await asyncio.wait_for(websocket.receive_text(), timeout=2.0)
+            data = await asyncio.wait_for(websocket.receive_text(), timeout=0.5)
             msg = json.loads(data)
             if msg.get("type") == "override_dispatch":
                 inc_id = msg.get("incident_id")
