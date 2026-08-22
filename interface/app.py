@@ -46,37 +46,42 @@ LOGS_DIR = BASE_DIR / "logs"
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 OVERRIDES_PATH = LOGS_DIR / "overrides.jsonl"
 
-# -- Load ML Models -------------------------------------------------------------
-predictor = ResponseTimePredictor()
-try:
-    predictor._load()
-    print("[app] ML ResponseTimePredictor loaded successfully.")
-except Exception as e:
-    print(f"[app] Error loading ResponseTimePredictor: {e}. Running main.py to train models...")
-    # Will train on run
+# -- Lazy-loaded singletons (initialised on first request, not at startup) ------
+# This keeps cold-start RAM under 512 MB so the app runs on free-tier hosts.
+_predictor = None
+_optimizer  = None
 
-# -- Load RL Agent --------------------------------------------------------------
-try:
-    rl_agent = QLearningAgent.load()
-    print("[app] PPO RL agent loaded.")
-except Exception:
-    print("[app] Training fresh PPO agent...")
-    from optimization.dispatch_optimizer import FireDispatchEnv
-    env = FireDispatchEnv(20)
-    rl_agent = QLearningAgent(env)
-    rl_agent.train(n_episodes=500)
+def get_predictor():
+    global _predictor
+    if _predictor is None:
+        p = ResponseTimePredictor()
+        try:
+            p._load()
+            print("[app] ML ResponseTimePredictor loaded.")
+        except Exception as e:
+            print(f"[app] Warning: could not load predictor pkl ({e}). Using untrained predictor.")
+        _predictor = p
+    return _predictor
 
-milp = MILPDispatcher(predictor=predictor)
-optimizer = DispatchOptimizer(milp, rl_agent)
+def get_optimizer():
+    global _optimizer
+    if _optimizer is None:
+        p = get_predictor()
+        try:
+            rl_agent = QLearningAgent.load()
+            print("[app] RL agent loaded from disk.")
+        except Exception:
+            print("[app] RL pkl not found — using lightweight fallback (50 episodes).")
+            from optimization.dispatch_optimizer import FireDispatchEnv
+            env = FireDispatchEnv(20)
+            rl_agent = QLearningAgent(env)
+            rl_agent.train(n_episodes=50)   # 50 instead of 500 — fast & low RAM
+        milp = MILPDispatcher(predictor=p)
+        _optimizer = DispatchOptimizer(milp, rl_agent)
+    return _optimizer
 
-# -- Pre-load OSMnx Road Network Graph ------------------------------------------
-try:
-    print("[app] Pre-loading road network graph...")
-    from data.road_network import get_road_graph
-    _ = get_road_graph()
-    print("[app] Road network graph loaded successfully.")
-except Exception as e:
-    print(f"[app] Warning: Failed to pre-load road network graph: {e}")
+# OSMnx road graph is NOT pre-loaded — it is fetched lazily inside road_network.py
+# when the first routing request arrives. This saves ~400 MB at startup.
 
 # -- State management -----------------------------------------------------------
 STATIONS_INFO = [
@@ -209,7 +214,7 @@ def create_incident(req: IncidentRequest):
     )
 
     # Run dispatch recommendation
-    rec = optimizer.recommend(incident, FLEET)
+    rec = get_optimizer().recommend(incident, FLEET)
 
     # Calculate Conformal Intervals for the selected best appliance
     y_pred, y_pred_lower, y_pred_upper = 300.0, 180.0, 480.0 # defaults
@@ -237,7 +242,7 @@ def create_incident(req: IncidentRequest):
                 "weather_factor": 1.0,
             }
             try:
-                pred_result = predictor.predict_single(sample)
+                pred_result = get_predictor().predict_single(sample)
                 y_pred = pred_result["y_pred"]
                 y_pred_lower = pred_result["y_pred_lower"]
                 y_pred_upper = pred_result["y_pred_upper"]
@@ -470,7 +475,7 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
                     tod_factor=tod_factor
                 )
                 
-                rec = optimizer.recommend(sim_inc_obj, sim_fleet)
+                rec = get_optimizer().recommend(sim_inc_obj, sim_fleet)
                 
                 # Attach travel time estimates and confidence intervals to incident
                 inc["predicted_rt"] = round(rec.predicted_response_time / 60, 1)
