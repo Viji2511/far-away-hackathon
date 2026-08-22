@@ -71,6 +71,7 @@ export default function App() {
   const [handoffForm, setHandoffForm] = useState({ handoffTo: "Station Officer", followUp: "Confirm scene clearance and return unit status.", dueBy: "End of current shift" });
   const [handoffResult, setHandoffResult] = useState(null);
   const [handoffError, setHandoffError] = useState("");
+  const [simError, setSimError] = useState(null);
 
   const mapContainer = useRef(null);
   const map = useRef(null);
@@ -183,7 +184,7 @@ export default function App() {
       markersRef.current.set(markerId, { marker, element, signature, coordinates });
     };
 
-    // Add unit markers (styled as clean grey circles with white index, matching Dribbble)
+    // Add or update unit markers (styled as clean grey circles with white index, matching Dribbble)
     units.forEach(u => {
       const html = `<div class="w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white font-mono font-bold text-[9px] ${
         u.available 
@@ -243,6 +244,30 @@ export default function App() {
       if (data.type === "simulation_step") {
         setUnits(data.units);
         setIncidents(data.incidents);
+        setOverridesLog(prev => {
+          const loggedIncidentIds = new Set(prev.map(log => log.incident_id));
+          const aiDecisions = data.incidents
+            .filter(inc =>
+              (inc.status === "dispatched" || inc.status === "escalated" || inc.status === "no_unit_available") &&
+              !loggedIncidentIds.has(inc.incident_id)
+            )
+            .map(inc => ({
+              timestamp: new Date().toLocaleTimeString(),
+              incident_id: inc.incident_id,
+              dispatcher_decision:
+                inc.status === "dispatched"
+                  ? `AI dispatched to ${inc.recommended_units?.join(", ") || "unknown"}`
+                  : inc.status === "escalated"
+                    ? `AI escalated — ${inc.reason || inc.trigger_type || "unknown"}`
+                    : "No unit available — manual required",
+              approved_by: "AI System",
+              trigger_type: inc.trigger_type ||
+                (inc.status === "dispatched" ? "AUTO" :
+                  inc.status === "no_unit_available" ? "FLEET_EXHAUSTED" : "ESCALATION")
+            }));
+
+          return aiDecisions.length > 0 ? [...prev, ...aiDecisions] : prev;
+        });
         setClockTime(data.clock);
         setSimStep(data.step);
 
@@ -261,6 +286,9 @@ export default function App() {
           setActiveEscalation(null);
           clearUncertaintyRadius();
         }
+      } else if (data.type === "simulation_error") {
+        setSimError(data.message);
+        setSimRunning(false);
       }
     };
 
@@ -661,14 +689,16 @@ export default function App() {
                           <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
                             <span>ID: {inc.incident_id}</span>
                             <span className={`capitalize font-bold flex items-center gap-1 ${
-                              inc.status === "escalated" ? "text-amber-600" :
-                              inc.status === "dispatched" ? "text-emerald-600" : "text-sky-600"
+                              inc.status === "escalated"        ? "text-amber-600"  :
+                              inc.status === "dispatched"       ? "text-emerald-600" :
+                              inc.status === "no_unit_available" ? "text-orange-500" : "text-sky-600"
                             }`}>
                               <span className={`w-1.5 h-1.5 rounded-full inline-block ${
-                                inc.status === "escalated" ? "bg-amber-500" :
-                                inc.status === "dispatched" ? "bg-emerald-500" : "bg-sky-500"
+                                inc.status === "escalated"        ? "bg-amber-500"  :
+                                inc.status === "dispatched"       ? "bg-emerald-500" :
+                                inc.status === "no_unit_available" ? "bg-orange-500" : "bg-sky-500"
                               }`}></span>
-                              {inc.status}
+                              {inc.status === "no_unit_available" ? "NO UNIT" : inc.status}
                             </span>
                           </div>
                         </div>
@@ -833,6 +863,18 @@ export default function App() {
 
         {/* Map Container */}
         <div ref={mapContainer} className="flex-1 h-full w-full" />
+
+        {/* Simulation Error Banner */}
+        {simError && (
+          <div className="absolute top-20 left-4 right-4 z-20 flex items-center justify-between gap-3 bg-rose-600 text-white text-xs font-mono font-bold px-4 py-2.5 rounded-xl shadow-lg">
+            <span>⚠ Simulation error: {simError}</span>
+            <button
+              onClick={() => setSimError(null)}
+              className="ml-2 text-white/80 hover:text-white font-black text-sm leading-none cursor-pointer"
+              aria-label="Dismiss error"
+            >✕</button>
+          </div>
+        )}
 
         {/* 4. METRICS / XAI DISPLAY ROW (Embedded Overlay HUD - Screenshot 2 Cards) */}
         {selectedIncident ? (
@@ -1068,8 +1110,22 @@ export default function App() {
                   Overridden to <strong className="text-slate-800 font-mono text-[9px]">{log.dispatcher_decision}</strong>.
                 </p>
                 <div>
-                  <span className="inline-block text-[8px] font-black uppercase px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-100 rounded-full font-mono">
-                    {log.trigger_type}
+                  <span className={`inline-block text-[8px] font-black uppercase px-2 py-0.5 border rounded-full font-mono ${
+                    log.approved_by === "AI System" && log.trigger_type === "AUTO"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-100"
+                      : log.approved_by === "AI System" && log.trigger_type === "FLEET_EXHAUSTED"
+                        ? "bg-rose-50 text-rose-700 border-rose-100"
+                        : log.approved_by === "AI System"
+                          ? "bg-blue-50 text-blue-700 border-blue-100"
+                          : "bg-amber-50 text-amber-700 border-amber-100"
+                  }`}>
+                    {log.approved_by === "AI System" && log.trigger_type === "AUTO"
+                      ? "AI_AUTO"
+                      : log.approved_by === "AI System" && log.trigger_type === "FLEET_EXHAUSTED"
+                        ? "FLEET_EXHAUSTED"
+                        : log.approved_by === "AI System"
+                          ? "AI_ESCALATION"
+                          : log.trigger_type}
                   </span>
                 </div>
               </div>
