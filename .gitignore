@@ -26,6 +26,8 @@ interface/frontend/.env.local
 # API Keys & Local Secrets
 .env
 .env.local
+.env.*
+!.env.example
 
 # Project-Specific Generated Data & Caches
 outputs/
