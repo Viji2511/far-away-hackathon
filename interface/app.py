@@ -623,8 +623,46 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
         except Exception as e:
             print(f"[WS] Error reading client message: {e}")
 
+# -- Handoff Endpoint -----------------------------------------------------------
+from scripts.handoff.llm_service import HandoffContextSchema, HandoffResponseSchema, LLMService
+
+@app.post("/api/handoff/generate", response_model=HandoffResponseSchema)
+async def generate_handoff_endpoint(context: HandoffContextSchema):
+    try:
+        handoff_dict = LLMService.generate_handoff(context.dict())
+        # Persist generated handoff in history log
+        try:
+            from scripts.handoff.history import save_to_history
+            save_to_history(context.dict(), handoff_dict)
+        except Exception as hist_err:
+            print(f"[app] Warning: Failed to save handoff to history database: {hist_err}")
+        return handoff_dict
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Handoff generation error: {str(e)}")
+
+@app.get("/api/handoff/history")
+async def get_handoff_history_endpoint():
+    try:
+        from scripts.handoff.history import get_history
+        return get_history()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch handoff history: {str(e)}")
+
+# Serve React Frontend Static Files (from /dist folder)
+frontend_dist_path = Path(__file__).resolve().parent / "frontend" / "dist"
+if frontend_dist_path.exists():
+    app.mount("/", StaticFiles(directory=frontend_dist_path, html=True), name="frontend")
+    print(f"[app] Static frontend files mounted from {frontend_dist_path}")
+
+    @app.exception_handler(404)
+    async def not_found_handler(request: Request, exc: Exception):
+        return FileResponse(frontend_dist_path / "index.html")
+else:
+    print(f"[app] Warning: Frontend build directory not found at {frontend_dist_path}. Run 'npm run build' first.")
+
 # -- Entry point ----------------------------------------------------------------
 
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("interface.app:app", host="0.0.0.0", port=8000, reload=False)
+# TODO: Add comprehensive input validation before production deployment

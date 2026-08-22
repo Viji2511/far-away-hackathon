@@ -24,6 +24,8 @@ import {
   Shield,
   Layers,
   Calendar,
+  ClipboardList
+  Calendar,
   /* ── GGDO Strategic Extension icons (added) ── */
   Building2,
   BarChart3,
@@ -184,8 +186,10 @@ export default function App() {
   const [selectedIncident, setSelectedIncident] = useState(null);
   const [overridesLog, setOverridesLog] = useState([]);
   const [dispatcherName, setDispatcherName] = useState("V. Raman");
-  const [activeSidebarTab, setActiveSidebarTab] = useState("map"); // 'map', 'fleet', 'settings'
+  const [activeSidebarTab, setActiveSidebarTab] = useState("map"); // 'map', 'fleet', 'settings', 'handoff'
   const [filterAvailableOnly, setFilterAvailableOnly] = useState(false);
+  const [handoffs, setHandoffs] = useState([]);
+  const [selectedHandoff, setSelectedHandoff] = useState(null);
 
   // ── GGDO Strategic Extension state (added — no existing state modified) ─────
   const [strategicStatus, setStrategicStatus]       = useState(null);   // /strategic/status
@@ -659,6 +663,32 @@ export default function App() {
     return `${hrs.toString().padStart(2, "0")}:${mins.toString().padStart(2, "0")} hrs`;
   };
 
+  // Fetch handoff history from backend
+  const fetchHandoffHistory = async () => {
+    try {
+      const urls = getBackendUrls();
+      const historyUrl = urls.http.replace(/\/override$/, "/api/handoff/history");
+      const res = await fetch(historyUrl);
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        // Show latest handoffs first
+        const sorted = [...data].reverse();
+        setHandoffs(sorted);
+        if (sorted.length > 0 && !selectedHandoff) {
+          setSelectedHandoff(sorted[0]);
+        }
+      }
+    } catch (e) {
+      console.error("Failed to fetch handoff history:", e);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSidebarTab === "handoff") {
+      fetchHandoffHistory();
+    }
+  }, [activeSidebarTab]);
+
   // Metrics Calculations
   const activeIncidentCount = incidents.filter(i => i.status !== "resolved").length;
   const availableUnitsCount = units.filter(u => u.available).length;
@@ -720,6 +750,19 @@ export default function App() {
             <span className="text-[8px] font-bold uppercase tracking-wide scale-90">Config</span>
           </button>
 
+          <button 
+            onClick={() => setActiveSidebarTab("handoff")}
+            title="AI Handoff System"
+            className={`w-full py-3.5 rounded-xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeSidebarTab === "handoff" 
+                ? "bg-slate-800 text-white" 
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <ClipboardList className="w-5 h-5" />
+            <span className="text-[8px] font-bold uppercase tracking-wide scale-90">Handoff</span>
+          </button>
+
           {/* ── GGDO Strategic Planning tab (added) ── */}
           <button
             onClick={() => setActiveSidebarTab("strategic")}
@@ -758,6 +801,7 @@ export default function App() {
             {activeSidebarTab === "map" && "Operations Console"}
             {activeSidebarTab === "fleet" && "Fleet Logistics"}
             {activeSidebarTab === "settings" && "System Configuration"}
+            {activeSidebarTab === "handoff" && "Handoff History"}
             {activeSidebarTab === "strategic" && "Strategic Planning"}
           </h2>
         </div>
@@ -1211,12 +1255,233 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {/* Tab Content: HANDOFF (AI Handoff history logs) */}
+            {activeSidebarTab === "handoff" && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-100 bg-slate-50 flex justify-between items-center text-xs font-mono">
+                  <span className="text-slate-500 uppercase text-[9px] font-bold">Handoff Feed</span>
+                  <span className="text-slate-850 font-bold">{handoffs.length} Saved</span>
+                </div>
+                <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+                  {handoffs.length === 0 ? (
+                    <div className="text-center py-16 text-xs text-slate-400 flex flex-col items-center gap-3">
+                      <div className="w-12 h-12 rounded-full border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-400">
+                        <Calendar className="w-5 h-5 text-slate-400" />
+                      </div>
+                      <p className="font-mono uppercase text-[9px] font-bold tracking-wider text-slate-500">NO SAVED RECORDS</p>
+                    </div>
+                  ) : (
+                    handoffs.map((h, idx) => {
+                      const date = new Date(h.timestamp).toLocaleString();
+                      const p = h.handoff_result?.priority || "LOW";
+                      let pBg = "bg-slate-100 text-slate-650";
+                      if (p === "HIGH") pBg = "bg-rose-50 text-rose-755 border border-rose-100";
+                      else if (p === "MEDIUM") pBg = "bg-amber-50 text-amber-800 border border-amber-100";
+                      return (
+                        <div 
+                          key={h.commit + "-" + idx}
+                          onClick={() => setSelectedHandoff(h)}
+                          className={`p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col gap-2.5 ${
+                            selectedHandoff?.commit === h.commit
+                              ? "border-slate-400 bg-slate-50"
+                              : "border-slate-200 bg-white hover:bg-slate-50"
+                          }`}
+                        >
+                          <div className="flex justify-between items-start">
+                            <span className="text-xs font-extrabold text-slate-900 tracking-tight">
+                              {h.pr_number ? `PR #${h.pr_number}` : `Commit Handoff`}
+                            </span>
+                            <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded font-mono ${pBg}`}>
+                              {p}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-500 font-sans truncate">
+                            {h.commit_message.split("\n")[0]}
+                          </p>
+                          <div className="flex items-center justify-between text-[8px] text-slate-400 font-mono border-t border-slate-100/50 pt-1">
+                            <span className="truncate max-w-[80px]">{h.author}</span>
+                            <span>{date.split(",")[0]}</span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </>
         )}
       </aside>
 
-      {/* 3. CENTER VIEWPORT: Light Map & Bottom Analytics Grid (Screenshot 2 layout) */}
-      <main className="flex-1 flex flex-col relative h-full">
+      {/* 3. CENTER VIEWPORT: Light Map / Bottom Analytics Grid OR Handoff Panel */}
+      {activeSidebarTab === "handoff" ? (
+        <main className="flex-1 flex flex-col p-8 overflow-y-auto bg-slate-50">
+          <div className="max-w-4xl mx-auto w-full flex flex-col gap-6">
+            
+            {/* Header card */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-left">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase font-mono bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full">
+                    {selectedHandoff?.pr_number ? `PR #${selectedHandoff.pr_number} Handoff` : "Commit Handoff"}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">Commit: {selectedHandoff?.commit?.substring(0, 8)}</span>
+                </div>
+                <h1 className="text-xl font-black text-slate-900 tracking-tight mt-2">
+                  {selectedHandoff?.pr_title || selectedHandoff?.commit_message?.split("\n")[0] || "Select Handoff"}
+                </h1>
+                <p className="text-xs text-slate-500 mt-1 font-mono">
+                  Branch: <strong>{selectedHandoff?.branch}</strong> | Author: <strong>{selectedHandoff?.author}</strong>
+                </p>
+              </div>
+
+              {selectedHandoff && (
+                <div className="flex flex-col gap-1 items-start md:items-end font-mono">
+                  <span className="text-[8px] text-slate-400 font-bold uppercase">Handoff Requirement</span>
+                  <span className={`text-xs font-bold px-3 py-1 rounded-lg border uppercase tracking-wider ${
+                    selectedHandoff.handoff_result?.handoff_required
+                      ? "bg-rose-50 text-rose-700 border-rose-100"
+                      : "bg-emerald-50 text-emerald-700 border-emerald-100"
+                  }`}>
+                    {selectedHandoff.handoff_result?.handoff_required ? "Follow-up Required" : "No Follow-up Needed"}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {selectedHandoff ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-left">
+                
+                {/* Executive Summary */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-3 col-span-2">
+                  <h3 className="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-2">Executive Summary</h3>
+                  <p className="text-xs text-slate-600 leading-relaxed font-sans">
+                    {selectedHandoff.handoff_result?.summary}
+                  </p>
+                </div>
+
+                {/* Completed Work */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-3">
+                  <h3 className="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                    Completed Work
+                  </h3>
+                  <ul className="flex flex-col gap-2 text-xs text-slate-600 pl-1 font-sans">
+                    {selectedHandoff.handoff_result?.completed_work?.length > 0 ? (
+                      selectedHandoff.handoff_result.completed_work.map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <span className="text-emerald-500 font-bold shrink-0">✓</span>
+                          <span>{item}</span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="text-slate-400 italic">No completed tasks identified.</li>
+                    )}
+                  </ul>
+                </div>
+
+                {/* Unresolved Work */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-3">
+                  <h3 className="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-2 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-500" />
+                    Unresolved Work
+                  </h3>
+                  <ul className="flex flex-col gap-2 text-xs text-slate-600 pl-1 font-sans">
+                    {selectedHandoff.handoff_result?.unresolved_work?.length > 0 ? (
+                      selectedHandoff.handoff_result.unresolved_work.map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <span className="text-amber-500 font-bold shrink-0">!</span>
+                          <span>{item}</span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="text-slate-400 italic">No unresolved tasks identified.</li>
+                    )}
+                  </ul>
+                </div>
+
+                {/* Risks & Verification */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-3">
+                  <h3 className="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-2">Risks & Verification</h3>
+                  <div className="flex flex-col gap-3 font-sans">
+                    <div>
+                      <span className="text-[9px] uppercase font-bold text-slate-400 font-mono tracking-wider">Potential Risks</span>
+                      <ul className="flex flex-col gap-1.5 text-xs text-slate-600 mt-1 pl-1">
+                        {selectedHandoff.handoff_result?.potential_risks?.length > 0 ? (
+                          selectedHandoff.handoff_result.potential_risks.map((item, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5">
+                              <span className="text-rose-500 font-bold">•</span>
+                              <span>{item}</span>
+                            </li>
+                          ))
+                        ) : (
+                          <li className="text-slate-400 italic">No risks identified.</li>
+                        )}
+                      </ul>
+                    </div>
+                    <div className="border-t border-slate-100 pt-3">
+                      <span className="text-[9px] uppercase font-bold text-slate-400 font-mono tracking-wider">Tests Required</span>
+                      <ul className="flex flex-col gap-1.5 text-xs text-slate-600 mt-1 pl-1">
+                        {selectedHandoff.handoff_result?.tests_required?.length > 0 ? (
+                          selectedHandoff.handoff_result.tests_required.map((item, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5">
+                              <span className="text-blue-500 font-bold">→</span>
+                              <span>{item}</span>
+                            </li>
+                          ))
+                        ) : (
+                          <li className="text-slate-400 italic">No tests listed.</li>
+                        )}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Instructions & Metadata */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-3">
+                  <h3 className="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-2">Handoff Instructions</h3>
+                  <div className="font-sans">
+                    <span className="text-[9px] uppercase font-bold text-slate-400 font-mono tracking-wider">Next Steps</span>
+                    <ol className="flex flex-col gap-2 text-xs text-slate-600 mt-1 list-decimal pl-4">
+                      {selectedHandoff.handoff_result?.next_steps?.length > 0 ? (
+                        selectedHandoff.handoff_result.next_steps.map((item, idx) => (
+                          <li key={idx} className="pl-1">
+                            {item}
+                          </li>
+                        ))
+                      ) : (
+                        <li className="text-slate-400 italic">No specific next steps provided.</li>
+                      )}
+                    </ol>
+                  </div>
+                  <div className="mt-4 border-t border-slate-100 pt-3 grid grid-cols-2 gap-4">
+                    <div>
+                      <span className="text-[8px] uppercase font-bold text-slate-400 font-mono block">Recommended Owner</span>
+                      <span className="text-xs font-bold text-slate-800 block mt-0.5">
+                        {selectedHandoff.handoff_result?.recommended_owner || "None suggested"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[8px] uppercase font-bold text-slate-400 font-mono block">Handoff Priority</span>
+                      <span className="text-xs font-bold text-slate-800 block mt-0.5">
+                        {selectedHandoff.handoff_result?.priority || "LOW"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-2xl p-16 text-center shadow-sm">
+                <p className="text-slate-400 text-sm">Select a handoff log from the history feed on the left.</p>
+              </div>
+            )}
+
+          </div>
+        </main>
+      ) : (
+        <main className="flex-1 flex flex-col relative h-full">
         
         {/* Top Header controls for server parameters */}
         <header className="absolute top-4 left-4 right-4 h-14 bg-white/90 backdrop-blur border border-slate-200/80 rounded-2xl flex items-center justify-between px-6 z-10 shadow-sm shrink-0">
@@ -1423,7 +1688,8 @@ export default function App() {
           </div>
         )}
 
-      </main>
+        </main>
+      )}
 
       {/* 5. OPERATIONS AUDIT LOG TIMELINE - Far Right Panel */}
       <aside className="w-[280px] bg-white border-l border-slate-200 p-5 flex flex-col shrink-0 z-10 shadow-sm">
