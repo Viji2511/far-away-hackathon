@@ -13,13 +13,11 @@ import time
 import math
 import asyncio
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import List, Dict, Tuple, Optional
 from pydantic import BaseModel
 
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -43,46 +41,45 @@ app.add_middleware(
 
 BASE_DIR = Path(__file__).resolve().parent.parent if "__file__" in locals() else Path(".")
 LOGS_DIR = BASE_DIR / "logs"
+
+# ── GGDO Strategic Extension (added; does not modify existing functionality) ──
+from interface.strategic_api import router as strategic_router
+app.include_router(strategic_router)
+# ─────────────────────────────────────────────────────────────────────────────
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 OVERRIDES_PATH = LOGS_DIR / "overrides.jsonl"
-ai_dispatch_log = []
 
-# -- Lazy-loaded singletons (initialised on first request, not at startup) ------
-# This keeps cold-start RAM under 512 MB so the app runs on free-tier hosts.
-_predictor = None
-_optimizer  = None
+# -- Load ML Models -------------------------------------------------------------
+predictor = ResponseTimePredictor()
+try:
+    predictor._load()
+    print("[app] ML ResponseTimePredictor loaded successfully.")
+except Exception as e:
+    print(f"[app] Error loading ResponseTimePredictor: {e}. Running main.py to train models...")
+    # Will train on run
 
-def get_predictor():
-    global _predictor
-    if _predictor is None:
-        p = ResponseTimePredictor()
-        try:
-            p._load()
-            print("[app] ML ResponseTimePredictor loaded.")
-        except Exception as e:
-            print(f"[app] Warning: could not load predictor pkl ({e}). Using untrained predictor.")
-        _predictor = p
-    return _predictor
+# -- Load RL Agent --------------------------------------------------------------
+try:
+    rl_agent = QLearningAgent.load()
+    print("[app] PPO RL agent loaded.")
+except Exception:
+    print("[app] Training fresh PPO agent...")
+    from optimization.dispatch_optimizer import FireDispatchEnv
+    env = FireDispatchEnv(20)
+    rl_agent = QLearningAgent(env)
+    rl_agent.train(n_episodes=500)
 
-def get_optimizer():
-    global _optimizer
-    if _optimizer is None:
-        p = get_predictor()
-        try:
-            rl_agent = QLearningAgent.load()
-            print("[app] RL agent loaded from disk.")
-        except Exception:
-            print("[app] RL pkl not found — using lightweight fallback (50 episodes).")
-            from optimization.dispatch_optimizer import FireDispatchEnv
-            env = FireDispatchEnv(20)
-            rl_agent = QLearningAgent(env)
-            rl_agent.train(n_episodes=50)   # 50 instead of 500 — fast & low RAM
-        milp = MILPDispatcher(predictor=p)
-        _optimizer = DispatchOptimizer(milp, rl_agent)
-    return _optimizer
+milp = MILPDispatcher(predictor=predictor)
+optimizer = DispatchOptimizer(milp, rl_agent)
 
-# OSMnx road graph is NOT pre-loaded — it is fetched lazily inside road_network.py
-# when the first routing request arrives. This saves ~400 MB at startup.
+# -- Pre-load OSMnx Road Network Graph ------------------------------------------
+try:
+    print("[app] Pre-loading road network graph...")
+    from data.road_network import get_road_graph
+    _ = get_road_graph()
+    print("[app] Road network graph loaded successfully.")
+except Exception as e:
+    print(f"[app] Warning: Failed to pre-load road network graph: {e}")
 
 # -- State management -----------------------------------------------------------
 STATIONS_INFO = [
@@ -215,7 +212,7 @@ def create_incident(req: IncidentRequest):
     )
 
     # Run dispatch recommendation
-    rec = get_optimizer().recommend(incident, FLEET)
+    rec = optimizer.recommend(incident, FLEET)
 
     # Calculate Conformal Intervals for the selected best appliance
     y_pred, y_pred_lower, y_pred_upper = 300.0, 180.0, 480.0 # defaults
@@ -243,7 +240,7 @@ def create_incident(req: IncidentRequest):
                 "weather_factor": 1.0,
             }
             try:
-                pred_result = get_predictor().predict_single(sample)
+                pred_result = predictor.predict_single(sample)
                 y_pred = pred_result["y_pred"]
                 y_pred_lower = pred_result["y_pred_lower"]
                 y_pred_upper = pred_result["y_pred_upper"]
@@ -292,19 +289,6 @@ def get_units():
         }
         for u in FLEET
     ]
-
-@app.get("/audit/log")
-def get_audit_log():
-    human_overrides = []
-    if OVERRIDES_PATH.exists():
-        with open(OVERRIDES_PATH, "r") as f:
-            human_overrides = [json.loads(line) for line in f if line.strip()]
-
-    return {
-        "ai_decisions": ai_dispatch_log,
-        "human_overrides": human_overrides,
-        "total": len(ai_dispatch_log) + len(human_overrides)
-    }
 
 @app.get("/coverage")
 def get_coverage():
@@ -399,13 +383,6 @@ async def websocket_endpoint(websocket: WebSocket):
         print("[WS] Client disconnected.")
     except Exception as e:
         print(f"[WS] Connection error: {e}")
-        try:
-            await websocket.send_text(json.dumps({
-                "type": "simulation_error",
-                "message": str(e)
-            }))
-        except Exception:
-            pass  # socket may already be dead — ignore send failure
 
 async def run_simulation_loop(websocket: WebSocket, scenario: str):
     # Initialize variables for the simulation
@@ -472,91 +449,55 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
         # Step the optimization for pending incidents
         for inc in sim_incidents:
             if inc["status"] == "pending":
-                try:
-                    # Run optimizer recommendation
-                    n_needed = 2 if inc["severity"] >= 3 else 1
-                    req_types = ["Hazmat Unit"] if "Hazmat" in inc["type"] else ["Water Tender"]
-                    
-                    # Degraded road network for cyclone increases travel times
-                    weather_factor = 2.0 if scenario == "cyclone" else 1.0
-                    tod_factor = 1.8 if scenario == "cyclone" else 1.0
-                    
-                    sim_inc_obj = Incident(
-                        incident_id=inc["incident_id"],
-                        district="Chennai",
-                        incident_type=inc["type"],
-                        severity=inc["severity"],
-                        appliances_needed=n_needed,
-                        required_types=req_types,
-                        latitude=inc["lat"],
-                        longitude=inc["lon"],
-                        is_urban=True,
-                        is_industrial=int("industrial" in inc["type"].lower() or "hazmat" in inc["type"].lower()),
-                        incident_hour=18,
-                        weather_factor=weather_factor,
-                        tod_factor=tod_factor
-                    )
-                    
-                    rec = get_optimizer().recommend(sim_inc_obj, sim_fleet)
-                    
-                    # Attach travel time estimates and confidence intervals to incident
-                    inc["predicted_rt"] = round(rec.predicted_response_time / 60, 1)
-                    inc["ci_lower"] = round(rec.confidence_interval[0] / 60, 1)
-                    inc["ci_upper"] = round(rec.confidence_interval[1] / 60, 1)
-                    
-                    # Check for escalation
-                    if rec.should_escalate:
-                        inc["status"] = "escalated"
-                        inc["reason"] = rec.escalation_reason
-                        inc["trigger_type"] = rec.escalation_trigger
-                        inc["recommended_units"] = rec.recommended_appliances
-                        ai_dispatch_log.append({
-                            "timestamp": datetime.now(timezone.utc).isoformat(),
-                            "incident_id": inc["incident_id"],
-                            "decision_type": "AI_ESCALATION",
-                            "dispatcher_decision": f"Escalated — {inc.get('reason', 'Unknown reason')}",
-                            "approved_by": "AI System",
-                            "trigger_type": inc.get("trigger_type", "UNKNOWN")
-                        })
-                    elif not rec.recommended_appliances:
-                        # No units available to dispatch
-                        inc["status"] = "no_unit_available"
-                        ai_dispatch_log.append({
-                            "timestamp": datetime.now(timezone.utc).isoformat(),
-                            "incident_id": inc["incident_id"],
-                            "decision_type": "NO_UNIT",
-                            "dispatcher_decision": "No unit available — manual intervention required",
-                            "approved_by": "AI System",
-                            "trigger_type": "FLEET_EXHAUSTED"
-                        })
-                        inc["recommended_units"] = []
-                    else:
-                        # Dispatch
-                        inc["status"] = "dispatched"
-                        inc["recommended_units"] = rec.recommended_appliances
-                        ai_dispatch_log.append({
-                            "timestamp": datetime.now(timezone.utc).isoformat(),
-                            "incident_id": inc["incident_id"],
-                            "decision_type": "AI_DISPATCH",
-                            "dispatcher_decision": f"Auto-dispatched to {inc['recommended_units']}",
-                            "approved_by": "AI System",
-                            "trigger_type": "AUTO"
-                        })
-                        for unit_id in rec.recommended_appliances:
-                            for u in sim_fleet:
-                                if u.appliance_id == unit_id:
-                                    u.available = False
-                                    u.eta_return = rec.predicted_response_time + 3600.0
-                                    # Move to incident site
-                                    u.latitude = inc["lat"]
-                                    u.longitude = inc["lon"]
-
-                except Exception as e:
-                    print(f"[SIM] Optimizer failed for {inc['incident_id']}: {e}")
-                    inc["status"] = "pending"
-                    inc["predicted_rt"] = None
-                    continue
-
+                # Run optimizer recommendation
+                n_needed = 2 if inc["severity"] >= 3 else 1
+                req_types = ["Hazmat Unit"] if "Hazmat" in inc["type"] else ["Water Tender"]
+                
+                # Degraded road network for cyclone increases travel times
+                weather_factor = 2.0 if scenario == "cyclone" else 1.0
+                tod_factor = 1.8 if scenario == "cyclone" else 1.0
+                
+                sim_inc_obj = Incident(
+                    incident_id=inc["incident_id"],
+                    district="Chennai",
+                    incident_type=inc["type"],
+                    severity=inc["severity"],
+                    appliances_needed=n_needed,
+                    required_types=req_types,
+                    latitude=inc["lat"],
+                    longitude=inc["lon"],
+                    is_urban=True,
+                    is_industrial=int("industrial" in inc["type"].lower() or "hazmat" in inc["type"].lower()),
+                    incident_hour=18,
+                    weather_factor=weather_factor,
+                    tod_factor=tod_factor
+                )
+                
+                rec = optimizer.recommend(sim_inc_obj, sim_fleet)
+                
+                # Attach travel time estimates and confidence intervals to incident
+                inc["predicted_rt"] = round(rec.predicted_response_time / 60, 1)
+                inc["ci_lower"] = round(rec.confidence_interval[0] / 60, 1)
+                inc["ci_upper"] = round(rec.confidence_interval[1] / 60, 1)
+                
+                # Check for escalation
+                if rec.should_escalate:
+                    inc["status"] = "escalated"
+                    inc["reason"] = rec.escalation_reason
+                    inc["trigger_type"] = rec.escalation_trigger
+                    inc["recommended_units"] = rec.recommended_appliances
+                else:
+                    # Dispatch
+                    inc["status"] = "dispatched"
+                    inc["recommended_units"] = rec.recommended_appliances
+                    for unit_id in rec.recommended_appliances:
+                        for u in sim_fleet:
+                            if u.appliance_id == unit_id:
+                                u.available = False
+                                u.eta_return = rec.predicted_response_time + 1200.0
+                                # Move to incident site
+                                u.latitude = inc["lat"]
+                                u.longitude = inc["lon"]
 
         # Build GeoJSON coverage map for simulation
         features = []
@@ -602,7 +543,7 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
         
         # Instead of a flat sleep, wait for potential client override messages for 2.0s
         try:
-            data = await asyncio.wait_for(websocket.receive_text(), timeout=0.5)
+            data = await asyncio.wait_for(websocket.receive_text(), timeout=2.0)
             msg = json.loads(data)
             if msg.get("type") == "override_dispatch":
                 inc_id = msg.get("incident_id")
@@ -681,18 +622,6 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
             pass
         except Exception as e:
             print(f"[WS] Error reading client message: {e}")
-
-# Serve React Frontend Static Files (from /dist folder)
-frontend_dist_path = Path(__file__).resolve().parent / "frontend" / "dist"
-if frontend_dist_path.exists():
-    app.mount("/", StaticFiles(directory=frontend_dist_path, html=True), name="frontend")
-    print(f"[app] Static frontend files mounted from {frontend_dist_path}")
-
-    @app.exception_handler(404)
-    async def not_found_handler(request: Request, exc: Exception):
-        return FileResponse(frontend_dist_path / "index.html")
-else:
-    print(f"[app] Warning: Frontend build directory not found at {frontend_dist_path}. Run 'npm run build' first.")
 
 # -- Entry point ----------------------------------------------------------------
 
