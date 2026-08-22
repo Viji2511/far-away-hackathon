@@ -31,9 +31,9 @@ def explain_dispatch(incident_features: dict) -> str:
     Uses SHAP values to identify key delay factors.
     """
     try:
-        from models.response_time_predictor import ResponseTimePredictor, TRAVEL_FEATURES
-        predictor = ResponseTimePredictor()
-        predictor._load()
+        from interface.app import get_predictor
+        from models.response_time_predictor import TRAVEL_FEATURES
+        predictor = get_predictor()
     except Exception as e:
         return f"Escalation Flagged: Failed to load predictor model: {e}"
 

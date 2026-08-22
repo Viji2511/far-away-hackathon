@@ -292,7 +292,7 @@ class FireServiceSimulator:
 def run_comparison() -> pd.DataFrame:
     """Compare MILP+RL vs. nearest-unit vs. random dispatch."""
     print("\n" + "=" * 60)
-    print("SIMULATION EVALUATION — Policy Comparison")
+    print("SIMULATION EVALUATION - Policy Comparison")
     print("=" * 60)
     results = []
     seeds = {"milp_rl": 42, "nearest": 123, "random": 999}
@@ -306,7 +306,7 @@ def run_comparison() -> pd.DataFrame:
               f"Failures={summary['coverage_failures']}")
 
     df = pd.DataFrame(results).set_index("policy")
-    print("\n\n── Comparison Table ──────────────────────────────────────")
+    print("\n\n-- Comparison Table --------------------------------------")
     cols = ["mean_response_min", "p90_response_min", "within_8min_pct",
             "within_10min_pct", "coverage_failures", "total_incidents"]
     print(df[cols].to_string())

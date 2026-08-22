@@ -1,44 +1,22 @@
-# Python Caches & Compiled Files
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-*.egg-info/
-.eggs/
-eggs/
-dist/
-build/
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# Virtual Environments
-venv/
-.venv/
-env/
-ENV/
+node_modules
+dist
+dist-ssr
+*.local
 
-# Node / Frontend (Vite)
-node_modules/
-interface/frontend/node_modules/
-interface/frontend/dist/
-interface/frontend/.env
-interface/frontend/.env.local
-
-# Project-Specific Generated Data & Caches
-outputs/
-logs/
-cache/
-data/tamil_nadu_road_graph.pkl
-data/cad_records.csv
-data/stations.csv
-data/traffic_data.csv
-data/weather_data.csv
-data/road_network.csv
-
-# System Files / IDEs
-.vscode/
-.idea/
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
 .DS_Store
-Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
