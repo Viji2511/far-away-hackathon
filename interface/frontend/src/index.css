@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+/*
+ * Global font scaling.
+ * Tailwind's default root is 16px. Setting it to 18px scales every
+ * rem-based utility (text-xs, text-sm, text-base, text-lg …) up by ~12.5%
+ * without touching a single className in App.jsx.
+ */
+html {
+  font-size: 18px;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #020617;
+}
+
+/*
+ * Arbitrary pixel sizes used throughout App.jsx (text-[Xpx]) don't respond
+ * to the root font-size change, so we scale them up explicitly here.
+ * Each value is bumped ~2–3 px to stay proportional with the rem scale.
+ */
+
+/* text-[7px] → 9px */
+.text-\[7px\]  { font-size: 9px  !important; }
+
+/* text-[8px] → 10px */
+.text-\[8px\]  { font-size: 10px !important; }
+
+/* text-[9px] → 11px */
+.text-\[9px\]  { font-size: 11px !important; }
+
+/* text-[10px] → 13px */
+.text-\[10px\] { font-size: 13px !important; }
+
+/* text-[11px] → 14px */
+.text-\[11px\] { font-size: 14px !important; }
+
+/* text-[12px] — Tailwind's text-xs already covers this via rem, but
+   any explicit [12px] class gets bumped too */
+.text-\[12px\] { font-size: 15px !important; }

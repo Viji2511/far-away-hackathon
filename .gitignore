@@ -1,0 +1,46 @@
+# Python Caches & Compiled Files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+eggs/
+dist/
+build/
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Node / Frontend (Vite)
+node_modules/
+interface/frontend/node_modules/
+interface/frontend/dist/
+interface/frontend/.env
+interface/frontend/.env.local
+
+# Project-Specific Generated Data & Caches
+outputs/
+logs/
+cache/
+data/tamil_nadu_road_graph.pkl
+data/cad_records.csv
+data/stations.csv
+data/traffic_data.csv
+data/weather_data.csv
+data/road_network.csv
+
+# System Files / IDEs
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
