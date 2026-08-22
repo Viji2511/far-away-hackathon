@@ -19,6 +19,8 @@ from pydantic import BaseModel
 
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -27,6 +29,11 @@ from optimization.dispatch_optimizer import (
     QLearningAgent, DispatchOptimizer, GCC_ZONES,
 )
 from models.response_time_predictor import ResponseTimePredictor
+from scripts.handoff.llm_service import LLMService
+from scripts.handoff.database import HandoffDatabase
+
+# Initialize Handoff Database
+HandoffDatabase.initialize()
 
 app = FastAPI(title="Tamil Nadu Fire Dispatch API")
 
@@ -482,10 +489,19 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
                 
                 # Check for escalation
                 if rec.should_escalate:
-                    inc["status"] = "escalated"
+                    # Auto-dispatch without human intervention
+                    inc["status"] = "dispatched"
                     inc["reason"] = rec.escalation_reason
                     inc["trigger_type"] = rec.escalation_trigger
                     inc["recommended_units"] = rec.recommended_appliances
+                    inc["auto_approved"] = True
+                    for unit_id in rec.recommended_appliances:
+                        for u in sim_fleet:
+                            if u.appliance_id == unit_id:
+                                u.available = False
+                                u.eta_return = rec.predicted_response_time + 1200.0
+                                u.latitude = inc["lat"]
+                                u.longitude = inc["lon"]
                 else:
                     # Dispatch
                     inc["status"] = "dispatched"
@@ -545,7 +561,8 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
         try:
             data = await asyncio.wait_for(websocket.receive_text(), timeout=2.0)
             msg = json.loads(data)
-            if msg.get("type") == "override_dispatch":
+            msg_type = msg.get("type")
+            if msg_type == "override_dispatch":
                 inc_id = msg.get("incident_id")
                 unit_id = msg.get("unit_id")
                 approved_by = msg.get("approved_by", "V. Raman")
@@ -583,6 +600,31 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
                 except Exception as log_err:
                     print(f"[WS] Failed to log override: {log_err}")
 
+            elif msg_type == "resolve_incident":
+                inc_id = msg.get("incident_id")
+                for inc in sim_incidents:
+                    if inc["incident_id"] == inc_id:
+                        inc["status"] = "resolved"
+                        # Free active units for this incident
+                        for u_id in inc.get("recommended_units", []):
+                            for u in sim_fleet:
+                                if u.appliance_id == u_id:
+                                    u.available = True
+                                    u.eta_return = 0.0
+
+            elif msg_type == "followup_incident":
+                inc_id = msg.get("incident_id")
+                for inc in sim_incidents:
+                    if inc["incident_id"] == inc_id:
+                        inc["status"] = "followup"
+
+            elif msg_type == "handed_over_incident":
+                inc_id = msg.get("incident_id")
+                for inc in sim_incidents:
+                    if inc["incident_id"] == inc_id:
+                        inc["status"] = "handed_over"
+
+            if msg_type in ["override_dispatch", "resolve_incident", "followup_incident", "handed_over_incident"]:
                 # Send an immediate updated state packet so the UI closes the modal instantly
                 new_features = []
                 for zone in GCC_ZONES:
@@ -647,6 +689,133 @@ async def get_handoff_history_endpoint():
         return get_history()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch handoff history: {str(e)}")
+
+class EmergencyHandoffRequest(BaseModel):
+    service_name: str
+    incident: Dict
+
+@app.post("/api/emergency/handoff")
+async def generate_emergency_handoff_endpoint(req: EmergencyHandoffRequest):
+    try:
+        filled_template = LLMService.generate_emergency_template(req.service_name, req.incident)
+        try:
+            HandoffDatabase.save_note(
+                incident_id=req.incident.get("incident_id", "UNKNOWN"),
+                category="on_ground_help",
+                note_text=filled_template,
+                service_name=req.service_name,
+                metadata=req.incident
+            )
+        except Exception as db_err:
+            print(f"[app] Warning: Failed to save on_ground_help note to TinyDB: {db_err}")
+        return {"success": True, "template": filled_template}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Emergency template generation error: {str(e)}")
+
+class EmergencyClosureRequest(BaseModel):
+    incident: Dict
+    user_inputs: Dict
+
+@app.post("/api/emergency/closure")
+async def generate_emergency_closure_endpoint(req: EmergencyClosureRequest):
+    try:
+        conclusion_note = LLMService.generate_conclusion_note(req.incident, req.user_inputs)
+        try:
+            HandoffDatabase.save_note(
+                incident_id=req.incident.get("incident_id", "UNKNOWN"),
+                category="clean_closure",
+                note_text=conclusion_note,
+                metadata={**req.incident, **req.user_inputs}
+            )
+        except Exception as db_err:
+            print(f"[app] Warning: Failed to save clean_closure note to TinyDB: {db_err}")
+        return {"success": True, "template": conclusion_note}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Conclusion note generation error: {str(e)}")
+
+@app.post("/api/emergency/resolve/{incident_id}")
+async def resolve_incident_endpoint(incident_id: str):
+    inc = next((i for i in ACTIVE_INCIDENTS if i["incident_id"] == incident_id), None)
+    if inc:
+        inc["status"] = "resolved"
+        for u_id in inc.get("recommended_units", []):
+            for u in FLEET:
+                if u.appliance_id == u_id:
+                    u.available = True
+                    u.eta_return = 0.0
+        return {"success": True, "message": f"Incident {incident_id} successfully marked as resolved."}
+    return {"success": True, "message": "Incident resolution completed."}
+
+class EmergencyFollowupRequest(BaseModel):
+    incident: Dict
+    user_inputs: Dict
+
+@app.post("/api/emergency/followup")
+async def generate_emergency_followup_endpoint(req: EmergencyFollowupRequest):
+    try:
+        followup_note = LLMService.generate_followup_note(req.incident, req.user_inputs)
+        try:
+            HandoffDatabase.save_note(
+                incident_id=req.incident.get("incident_id", "UNKNOWN"),
+                category="unresolved_followup",
+                note_text=followup_note,
+                metadata={**req.incident, **req.user_inputs}
+            )
+        except Exception as db_err:
+            print(f"[app] Warning: Failed to save unresolved_followup note to TinyDB: {db_err}")
+        return {"success": True, "template": followup_note}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Follow-up note generation error: {str(e)}")
+
+@app.post("/api/emergency/mark_followup/{incident_id}")
+async def mark_followup_incident_endpoint(incident_id: str):
+    inc = next((i for i in ACTIVE_INCIDENTS if i["incident_id"] == incident_id), None)
+    if inc:
+        inc["status"] = "followup"
+        return {"success": True, "message": f"Incident {incident_id} marked for shift follow-up."}
+    return {"success": True, "message": "Incident follow-up logged."}
+
+class EmergencyDeptHandoffRequest(BaseModel):
+    incident: Dict
+    user_inputs: Dict
+
+@app.post("/api/emergency/depthandoff")
+async def generate_emergency_depthandoff_endpoint(req: EmergencyDeptHandoffRequest):
+    try:
+        handoff_note = LLMService.generate_dept_handoff_note(req.incident, req.user_inputs)
+        try:
+            HandoffDatabase.save_note(
+                incident_id=req.incident.get("incident_id", "UNKNOWN"),
+                category="dept_handoff",
+                note_text=handoff_note,
+                service_name=req.user_inputs.get("target_dept"),
+                metadata={**req.incident, **req.user_inputs}
+            )
+        except Exception as db_err:
+            print(f"[app] Warning: Failed to save dept_handoff note to TinyDB: {db_err}")
+        return {"success": True, "template": handoff_note}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Department handoff note generation error: {str(e)}")
+
+@app.post("/api/emergency/mark_handed_over/{incident_id}")
+async def mark_handed_over_incident_endpoint(incident_id: str):
+    inc = next((i for i in ACTIVE_INCIDENTS if i["incident_id"] == incident_id), None)
+    if inc:
+        inc["status"] = "handed_over"
+        return {"success": True, "message": f"Incident {incident_id} marked as handed over to receiving department."}
+    return {"success": True, "message": "Incident handover logged."}
+
+@app.get("/api/emergency/notes")
+async def get_emergency_notes_endpoint(category: Optional[str] = None, incident_id: Optional[str] = None):
+    try:
+        if category:
+            return {"success": True, "notes": HandoffDatabase.get_notes_by_category(category)}
+        elif incident_id:
+            return {"success": True, "notes": HandoffDatabase.get_notes_by_incident(incident_id)}
+        else:
+            return {"success": True, "notes": HandoffDatabase.get_all_notes()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to query notes: {str(e)}")
 
 # Serve React Frontend Static Files (from /dist folder)
 frontend_dist_path = Path(__file__).resolve().parent / "frontend" / "dist"

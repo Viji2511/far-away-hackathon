@@ -302,7 +302,10 @@ def process_workflow_run(run: Dict[str, Any], repo: str, token: str, branch_name
     conclusion = run.get("conclusion")
     commit_sha = run.get("head_sha", "unknown")
     run_id = run.get("id")
-    
+    if not run_id:
+        print("Error: Workflow run is missing an ID.", file=sys.stderr)
+        sys.exit(1)
+        
     if status in ["queued", "in_progress", "requested", "waiting", "pending"]:
         print(f"GitHub Actions run is still running (Status: {status}). Handoff is still being generated.")
         return
@@ -458,6 +461,22 @@ def handle_list(repo: str, token: str) -> None:
         print(f"{run_id:<12} | {commit_sha:<8} | {branch:<25} | {status:<12} | {conclusion:<10} | {has_artifact:<8}")
 
 def main(args: Optional[List[str]] = None) -> None:
+    # Load .env file automatically from project root if it exists
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    env_path = os.path.join(base_dir, ".env")
+    if os.path.exists(env_path):
+        try:
+            with open(env_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        k, v = k.strip(), v.strip().strip('"').strip("'")
+                        if k and k not in os.environ:
+                            os.environ[k] = v
+        except Exception as env_err:
+            print(f"Warning: Failed to read .env file at {env_path}: {env_err}", file=sys.stderr)
+
     parser = argparse.ArgumentParser(description="AI Development Handoff Notes Tool")
     
     group = parser.add_mutually_exclusive_group()
@@ -466,7 +485,7 @@ def main(args: Optional[List[str]] = None) -> None:
     group.add_argument("--pr", type=int, help="Retrieve latest handoff for a specific PR number")
     group.add_argument("--list", action="store_true", help="List available recent handoffs")
     
-    args = parser.parse_args(args)
+    parsed_args = parser.parse_args(args)
     
     # 1. Get Git metadata
     repo, branch_name, local_sha, author = get_git_metadata()
@@ -492,12 +511,12 @@ def main(args: Optional[List[str]] = None) -> None:
     token = get_github_token()
     
     # 3. Dispatch based on CLI arguments
-    if args.list:
+    if parsed_args.list:
         handle_list(repo, token)
-    elif args.commit:
-        handle_commit(repo, token, args.commit, branch_name or "unknown")
-    elif args.pr:
-        handle_pr(repo, token, args.pr)
+    elif parsed_args.commit:
+        handle_commit(repo, token, parsed_args.commit, branch_name or "unknown")
+    elif parsed_args.pr:
+        handle_pr(repo, token, parsed_args.pr)
     else:
         # Default behavior: equivalent to --latest
         if not branch_name or not local_sha:

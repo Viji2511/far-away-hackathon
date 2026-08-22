@@ -460,3 +460,779 @@ class LLMService:
             # If the response fails Pydantic schema validation due to missing fields,
             # or if the REST request timed out, return the fallback status.
             return fallback_error_response
+
+    @classmethod
+    def generate_emergency_template(
+        cls,
+        service_name: str,
+        incident_dict: Dict[str, Any],
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        timeout: int = 30
+    ) -> str:
+        """Generates a filled emergency handoff template using the LLM provider, with local fallback."""
+        from datetime import datetime
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env_path = os.path.join(base_dir, ".env")
+        if os.path.exists(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                            k, v = line.split("=", 1)
+                            k, v = k.strip(), v.strip().strip('"').strip("'")
+                            if k and k not in os.environ:
+                                os.environ[k] = v
+            except Exception as env_err:
+                print(f"[LLMService] Warning: Failed to read .env file: {env_err}")
+
+        model = model or os.environ.get("LLM_MODEL")
+        api_key = api_key or os.environ.get("LLM_API_KEY")
+
+        # Try raw HTTP call to LLM
+        if model and api_key and model.lower() != "mock":
+            try:
+                # System Prompt instructing the LLM to fill in the template
+                templates = {
+                    "MEDICAL TEAM": "Medical Assistance Request Template",
+                    "POLICE": "Police Assistance Request Template",
+                    "HAZMAT": "Hazmat Assistance Request Template",
+                    "FIRE SUPPORT": "Fire Support Request Template"
+                }
+                selected_name = templates.get(service_name, "Medical Assistance Request Template")
+                
+                system_prompt = (
+                    f"You are an EMERGENCY DISPATCH ASSISTANT. Your job is to fill in the emergency request template for {selected_name} "
+                    "using the provided real-world incident details. Generate logically sound estimates/descriptions for the template fields "
+                    "based on the incident type, severity, and location.\n\n"
+                    "Strict rules:\n"
+                    "- Return ONLY the completed template text with all fields filled in.\n"
+                    "- Do not include markdown code block wraps (like ```) or extra conversational explanation.\n"
+                    "- Ensure the filled fields make sense for the emergency type.\n"
+                )
+
+                templates_content = {
+                    "MEDICAL TEAM": """Medical Assistance Request
+Incident ID: [ID]
+Date/Time: [Timestamp]
+Location: [Coords]
+Incident Type: [Type]
+Priority: [Severity]
+Patient Situation
+Total injured: [Estimate]
+Trapped persons: [Estimate]
+Conscious/unconscious: [Estimate]
+Visible major injuries: [Estimate]
+Patients requiring immediate evacuation: [Estimate]
+Scene Conditions
+Fire status: [Estimate]
+Smoke/toxic exposure: [Yes / No]
+Chemical hazard: [Yes / No]
+Structural risk: [Yes / No]
+Road/access status: [Open / Blocked]
+Current Action
+First aid provided: [Yes / No]
+Evacuation started: [Yes / No]
+Patients awaiting medical assistance: [Number]
+Unresolved Issue
+[Formulate a concise sentence explaining the unresolved rescue/medical situation]
+Requested Action
+[Formulate a call to action for EMS/ambulance support]""",
+                    "POLICE": """Police Assistance Request
+Incident ID: [ID]
+Date/Time: [Timestamp]
+Location: [Coords]
+Incident Type: [Type]
+Priority: [Severity]
+Security Situation
+Crowd size/behavior: [Estimate]
+Threat level: [Estimate]
+Trapped/hostile persons: [Estimate]
+Perimeter secured: [Yes / No]
+Evacuation route status: [Estimate]
+Scene Conditions
+Fire status: [Estimate]
+Traffic congestion: [Yes / No]
+Access barriers: [Yes / No]
+Hazardous zones: [Yes / No]
+Road/access status: [Open / Blocked]
+Current Action
+Crowd control initiated: [Yes / No]
+Road blockades set up: [Yes / No]
+Areas needing immediate security: [Specific areas]
+Unresolved Issue
+[Formulate a concise sentence explaining the current crowd or security issue blocking fire operations]
+Requested Action
+[Formulate a request for crowd control and perimeter security]""",
+                    "HAZMAT": """Hazmat Assistance Request
+Incident ID: [ID]
+Date/Time: [Timestamp]
+Location: [Coords]
+Incident Type: [Type]
+Priority: [Severity]
+Hazard Situation
+Chemical/material type: [Estimate]
+Leak status: [Active / Contained / Unknown]
+Spill volume: [Estimate]
+Toxic vapor threat: [Yes / No]
+Waterway contamination: [Yes / No]
+Scene Conditions
+Fire status: [Estimate]
+Explosion risk: [Yes / No]
+Corrosive threat: [Yes / No]
+Reactive threat: [Yes / No]
+Road/access status: [Open / Blocked]
+Current Action
+Containment initiated: [Yes / No]
+Evacuation radius established: [Yes / No]
+Unresolved Issue
+[Formulate a concise sentence explaining the hazardous chemical leak or contamination issue]
+Requested Action
+[Formulate a call to action for the Hazmat response team]""",
+                    "FIRE SUPPORT": """Fire Support Request
+Incident ID: [ID]
+Date/Time: [Timestamp]
+Location: [Coords]
+Incident Type: [Type]
+Priority: [Severity]
+Fire Situation
+Fire spread rate: [High / Medium / Low]
+Structure type affected: [Estimate]
+Water pressure/sources: [Estimate]
+Backdraft risk: [Yes / No]
+Flashover risk: [Yes / No]
+Scene Conditions
+Smoke density: [Heavy / Medium / Light]
+Wind speed/direction: [Estimate]
+Adjoining structures threatened: [Yes / No]
+Power lines down: [Yes / No]
+Road/access status: [Open / Blocked]
+Current Action
+Attack strategy: [Estimate]
+Auxiliary water supply connected: [Yes / No]
+Unresolved Issue
+[Formulate a concise sentence explaining why backup fire suppression support is required]
+Requested Action
+[Formulate a call to action for auxiliary water tenders or specialized fire support]"""
+                }
+
+                selected_template = templates_content.get(service_name, templates_content["MEDICAL TEAM"])
+                
+                user_prompt = (
+                    f"Here is the incident data:\n{json.dumps(incident_dict, indent=2)}\n\n"
+                    f"Please fill out this exact template:\n\n{selected_template}"
+                )
+
+                if "gemini" in model.lower():
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    headers = {"Content-Type": "application/json"}
+                    payload = {
+                        "contents": [
+                            {
+                                "parts": [
+                                    {"text": f"{system_prompt}\n\n{user_prompt}"}
+                                ]
+                            }
+                        ],
+                        "generationConfig": {
+                            "temperature": 0.2
+                        }
+                    }
+                    res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if res.status_code == 200:
+                        text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                        text = re.sub(r"^```[a-zA-Z]*\n", "", text)
+                        text = re.sub(r"\n```$", "", text)
+                        return text
+                    else:
+                        print(f"[LLMService] Gemini template API returned error status {res.status_code}: {res.text}")
+
+                elif "gpt" in model.lower() or "o1" in model.lower() or "openai" in model.lower():
+                    url = "https://api.openai.com/v1/chat/completions"
+                    headers = {
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json"
+                    }
+                    payload = {
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt}
+                        ],
+                        "temperature": 0.2
+                    }
+                    res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if res.status_code == 200:
+                        return res.json()["choices"][0]["message"]["content"].strip()
+                    else:
+                        print(f"[LLMService] OpenAI template API returned error status {res.status_code}: {res.text}")
+
+            except Exception as api_err:
+                print(f"[LLMService] Warning: API template generation failed, using rule fallback: {api_err}")
+
+        # Local rule-based fallback generator
+        time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        inc_id = incident_dict.get("incident_id", "INC0001")
+        inc_type = str(incident_dict.get("type") or incident_dict.get("incident_type") or "Fire")
+        sev = incident_dict.get("severity", 3)
+        lat = incident_dict.get("lat", incident_dict.get("latitude", 13.04))
+        lon = incident_dict.get("lon", incident_dict.get("longitude", 80.24))
+
+        sev_map = {4: "CRITICAL", 3: "HIGH", 2: "MEDIUM", 1: "LOW"}
+        priority = sev_map.get(sev, "HIGH")
+
+        if service_name == "POLICE":
+            crowd_size = "Large / agitated (100+ people)" if sev >= 3 else "Moderate / curious (30-50 people)"
+            threat_level = "High" if sev >= 3 else "Medium"
+            traffic = "Yes" if sev >= 2 else "No"
+            return f"""Police Assistance Request
+Incident ID: {inc_id}
+Date/Time: {time_str}
+Location: Lat {lat:.4f}, Lon {lon:.4f} (Chennai Metro Zone)
+Incident Type: {inc_type}
+Priority: {priority}
+Security Situation
+Crowd size/behavior: {crowd_size}
+Threat level: {threat_level}
+Trapped/hostile persons: None reported
+Perimeter secured: No
+Evacuation route status: Obstructed by onlookers
+Scene Conditions
+Fire status: Active - Suppression in progress
+Traffic congestion: {traffic}
+Access barriers: Yes
+Hazardous zones: Yes
+Road/access status: Blocked
+Current Action
+Crowd control initiated: No
+Road blockades set up: No
+Areas needing immediate security: Fire tender access lane and active hot zone perimeter
+Unresolved Issue
+Crowds and traffic congestion block rapid entry for backup fire tenders on the main road.
+Requested Action
+Dispatch Police units for crowd control, perimeter security, and traffic management immediately."""
+
+        elif service_name == "HAZMAT":
+            material = "Industrial chemical / solvent" if "Industrial" in inc_type or "Hazmat" in inc_type else "Toxic plastic smoke residues"
+            leak = "Active" if sev >= 3 else "Contained"
+            volume = "Approx 500 liters" if sev >= 3 else "Approx 50 liters"
+            toxic_vap = "Yes" if sev >= 3 else "No"
+            explosion = "Yes" if sev >= 3 else "No"
+            return f"""Hazmat Assistance Request
+Incident ID: {inc_id}
+Date/Time: {time_str}
+Location: Lat {lat:.4f}, Lon {lon:.4f} (Industrial Zone Sector)
+Incident Type: {inc_type}
+Priority: {priority}
+Hazard Situation
+Chemical/material type: {material}
+Leak status: {leak}
+Spill volume: {volume}
+Toxic vapor threat: {toxic_vap}
+Waterway contamination: Yes
+Scene Conditions
+Fire status: Active - High temperature fire
+Explosion risk: {explosion}
+Corrosive threat: Yes
+Reactive threat: No
+Road/access status: Blocked
+Current Action
+Containment initiated: Yes (Sandbagging underway)
+Evacuation radius established: Yes (100m zone)
+Unresolved Issue
+Active spill threatens nearby storm water drains; chemical signature is unidentified.
+Requested Action
+Dispatch Hazmat containment team for chemical identification, neutralization, and isolation support."""
+
+        elif service_name == "FIRE SUPPORT":
+            spread = "High" if sev >= 3 else "Medium"
+            structure = "Commercial/Industrial building" if "Industrial" in inc_type else "Residential apartment block"
+            water = "Insufficient (nearest hydrant defective)" if sev >= 3 else "Available"
+            smoke = "Heavy" if sev >= 3 else "Medium"
+            threatened = "Yes" if sev >= 3 else "No"
+            return f"""Fire Support Request
+Incident ID: {inc_id}
+Date/Time: {time_str}
+Location: Lat {lat:.4f}, Lon {lon:.4f} (Chennai Central)
+Incident Type: {inc_type}
+Priority: {priority}
+Fire Situation
+Fire spread rate: {spread}
+Structure type affected: {structure}
+Water pressure/sources: {water}
+Backdraft risk: Yes
+Flashover risk: Yes
+Scene Conditions
+Smoke density: {smoke}
+Wind speed/direction: 18 km/h North-East
+Adjoining structures threatened: {threatened}
+Power lines down: Yes
+Road/access status: Blocked
+Current Action
+Attack strategy: Defensive (protecting exposures)
+Auxiliary water supply connected: No
+Unresolved Issue
+Rapid fire spread with insufficient local hydrants; adjoining structures containing wood and paint are threatened.
+Requested Action
+Dispatch auxiliary fire support units and high-capacity water tenders for containment backup."""
+
+        else: # MEDICAL TEAM
+            injured = "5-8 persons" if sev >= 3 else "1-2 persons"
+            trapped = "3 persons" if sev >= 3 else "None"
+            conscious = "Unconscious (smoke inhalation)" if sev >= 3 else "Conscious"
+            evac = "4 persons" if sev >= 3 else "1 person"
+            smoke_exp = "Yes" if sev >= 2 else "No"
+            first_aid = "Yes" if sev >= 2 else "No"
+            awaiting = "3 awaiting triage" if sev >= 3 else "1 awaiting assessment"
+            return f"""Medical Assistance Request
+Incident ID: {inc_id}
+Date/Time: {time_str}
+Location: Lat {lat:.4f}, Lon {lon:.4f} (Chennai Metro)
+Incident Type: {inc_type}
+Priority: {priority}
+Patient Situation
+Total injured: {injured}
+Trapped persons: {trapped}
+Conscious/unconscious: {conscious}
+Visible major injuries: Thermal burns and severe smoke inhalation
+Patients requiring immediate evacuation: {evac}
+Scene Conditions
+Fire status: Active
+Smoke/toxic exposure: {smoke_exp}
+Chemical hazard: No
+Structural risk: Yes
+Road/access status: Blocked
+Current Action
+First aid provided: {first_aid}
+Evacuation started: Yes
+Patients awaiting medical assistance: {awaiting}
+Unresolved Issue
+Multiple victims suffer from respiratory distress due to dense smoke; active containment limits immediate ambulance entry.
+Requested Action
+Dispatch EMS/ambulance support for casualty assessment, treatment and evacuation."""
+
+    @classmethod
+    def generate_conclusion_note(
+        cls,
+        incident_dict: Dict[str, Any],
+        user_inputs: Dict[str, Any],
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        timeout: int = 30
+    ) -> str:
+        """Generates a professional incident conclusion/closure report using LLM or local fallback."""
+        from datetime import datetime
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env_path = os.path.join(base_dir, ".env")
+        if os.path.exists(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                            k, v = line.split("=", 1)
+                            k, v = k.strip(), v.strip().strip('"').strip("'")
+                            if k and k not in os.environ:
+                                os.environ[k] = v
+            except Exception as env_err:
+                print(f"[LLMService] Warning: Failed to read .env file: {env_err}")
+
+        model = model or os.environ.get("LLM_MODEL")
+        api_key = api_key or os.environ.get("LLM_API_KEY")
+
+        # Extract values
+        inc_id = incident_dict.get("incident_id", "INC_UNKNOWN")
+        inc_type = str(incident_dict.get("type") or "Structure Fire")
+        lat = incident_dict.get("lat", 13.04)
+        lon = incident_dict.get("lon", 80.24)
+        units = ", ".join(incident_dict.get("recommended_units") or ["APP01"])
+        rt = incident_dict.get("predicted_rt", "12.0")
+        
+        water = user_inputs.get("water_used", "0")
+        casualties = user_inputs.get("casualties", "0")
+        cause = user_inputs.get("cause", "Under Investigation")
+        damage = user_inputs.get("damage", "Unknown")
+        remarks = user_inputs.get("remarks", "Operations completed successfully.")
+
+        system_prompt = (
+            "You are a Senior Fire Command Officer writing an official Incident Closure & Conclusion Report. "
+            "Combine the automatically recorded dispatch parameters with the manual scene inputs to generate "
+            "a highly professional, structured conclusion note for the Tamil Nadu Fire & Rescue Services archive.\n\n"
+            "Format of report:\n"
+            "--- INCIDENT CONCLUSION REPORT ---\n"
+            "Incident ID:\n"
+            "Type & Location:\n"
+            "Dispatch Summary:\n"
+            "Scene Metrics:\n"
+            "- Water/foam volume expended:\n"
+            "- Confirmed casualties:\n"
+            "- Estimated damage:\n"
+            "Final Investigation Findings:\n"
+            "- Probable Cause:\n"
+            "Chronological Summary of Operations:\n"
+            "[Write a professional 2-3 sentence paragraph explaining how units arrived, combated the fire, and completed overhaul operations.]\n"
+            "Officer Remarks:\n"
+            "[Write a short summary statement]\n\n"
+            "Strict rules:\n"
+            "- Return ONLY the completed report text. Do not include markdown blocks or introductory text."
+        )
+
+        user_prompt = (
+            f"Dispatch Data:\n"
+            f"- Incident ID: {inc_id}\n"
+            f"- Incident Type: {inc_type}\n"
+            f"- Coordinates: Lat {lat:.4f}, Lon {lon:.4f}\n"
+            f"- Dispatched Units: {units}\n"
+            f"- Response Time: {rt} min\n\n"
+            f"Firefighter Scene Inputs:\n"
+            f"- Water/Foam Used: {water} Liters\n"
+            f"- Casualties: {casualties}\n"
+            f"- Cause: {cause}\n"
+            f"- Property Damage: {damage}\n"
+            f"- Crew Remarks: {remarks}"
+        )
+
+        if model and api_key and model.lower() != "mock":
+            try:
+                if "gemini" in model.lower():
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    headers = {"Content-Type": "application/json"}
+                    payload = {
+                        "contents": [
+                            {
+                                "parts": [
+                                    {"text": f"{system_prompt}\n\n{user_prompt}"}
+                                ]
+                            }
+                        ],
+                        "generationConfig": {
+                            "temperature": 0.2
+                        }
+                    }
+                    res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if res.status_code == 200:
+                        text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                        text = re.sub(r"^```[a-zA-Z]*\n", "", text)
+                        text = re.sub(r"\n```$", "", text)
+                        return text
+                elif "gpt" in model.lower() or "o1" in model.lower() or "openai" in model.lower():
+                    url = "https://api.openai.com/v1/chat/completions"
+                    headers = {
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json"
+                    }
+                    payload = {
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt}
+                        ],
+                        "temperature": 0.2
+                    }
+                    res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if res.status_code == 200:
+                        return res.json()["choices"][0]["message"]["content"].strip()
+            except Exception as api_err:
+                print(f"[LLMService] Warning: API conclusion note generation failed, using rule fallback: {api_err}")
+
+        # Local rule-based fallback generator
+        time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        return f"""--- INCIDENT CONCLUSION REPORT ---
+Incident ID: {inc_id}
+Date/Time: {time_str}
+Type & Location: {inc_type} at Lat {lat:.4f}, Lon {lon:.4f}
+Dispatch Summary: Mobilized units {units} with an estimated response time of {rt} minutes.
+
+Scene Metrics:
+- Water/foam volume expended: {water} Liters
+- Confirmed casualties: {casualties}
+- Estimated damage: {damage}
+
+Final Investigation Findings:
+- Probable Cause: {cause}
+
+Chronological Summary of Operations:
+Upon dispatch, TNFRS units {units} proceeded en route and arrived on-scene within {rt} minutes. Crews established a defensive perimeter and connected high-capacity tenders to contain the {inc_type.lower()}. Attack strategy succeeded in isolating the active flame zones. Overhaul and cooling operations were completed.
+
+Officer Remarks:
+{remarks}"""
+
+    @classmethod
+    def generate_followup_note(
+        cls,
+        incident_dict: Dict[str, Any],
+        user_inputs: Dict[str, Any],
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        timeout: int = 30
+    ) -> str:
+        """Generates a professional incident follow-up and shift handoff note using LLM or local fallback."""
+        from datetime import datetime
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env_path = os.path.join(base_dir, ".env")
+        if os.path.exists(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                            k, v = line.split("=", 1)
+                            k, v = k.strip(), v.strip().strip('"').strip("'")
+                            if k and k not in os.environ:
+                                os.environ[k] = v
+            except Exception as env_err:
+                print(f"[LLMService] Warning: Failed to read .env file: {env_err}")
+
+        model = model or os.environ.get("LLM_MODEL")
+        api_key = api_key or os.environ.get("LLM_API_KEY")
+
+        # Extract values
+        inc_id = incident_dict.get("incident_id", "INC_UNKNOWN")
+        inc_type = incident_dict.get("type", "Structure Fire")
+        lat = incident_dict.get("lat", 13.04)
+        lon = incident_dict.get("lon", 80.24)
+        units = ", ".join(incident_dict.get("recommended_units") or ["APP01"])
+        
+        progress = user_inputs.get("progress", "Under Containment")
+        next_actions = user_inputs.get("next_actions", "Monitor scene.")
+        scheduled_date = user_inputs.get("scheduled_date", "Tomorrow")
+        remarks = user_inputs.get("remarks", "Handoff required.")
+
+        system_prompt = (
+            "You are a Senior Fire Command Officer writing an official Shift Handoff & Follow-Up Note. "
+            "Write a highly professional, structured report for the incoming shift crew, detailing what work has been completed, "
+            "what progress is made, and what specific tasks are scheduled for tomorrow.\n\n"
+            "Format of report:\n"
+            "=== SHIFT HANDOFF & FOLLOW-UP NOTE ===\n"
+            "Incident ID:\n"
+            "Current State: [State description]\n"
+            "Handoff Schedule Date: [Scheduled date]\n"
+            "Summary of Completed Actions:\n"
+            "[Brief professional summary of what units achieved today]\n"
+            "Pending Issues & Open Risks:\n"
+            "[List of remaining tasks and hazards]\n"
+            "Scheduled Tasks for Tomorrow:\n"
+            "[List of actions for tomorrow's shift crew]\n"
+            "Command Remarks:\n"
+            "[Officer remarks]\n\n"
+            "Strict rules:\n"
+            "- Return ONLY the completed report text. Do not include markdown blocks or conversational text."
+        )
+
+        user_prompt = (
+            f"Incident Data:\n"
+            f"- Incident ID: {inc_id}\n"
+            f"- Type: {inc_type}\n"
+            f"- Location: Lat {lat:.4f}, Lon {lon:.4f}\n"
+            f"- Assigned Units: {units}\n\n"
+            f"Shift Progress Inputs:\n"
+            f"- Current Progress: {progress}\n"
+            f"- Next Shift Actions: {next_actions}\n"
+            f"- Scheduled Action Date: {scheduled_date}\n"
+            f"- Shift Remarks: {remarks}"
+        )
+
+        if model and api_key and model.lower() != "mock":
+            try:
+                if "gemini" in model.lower():
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    headers = {"Content-Type": "application/json"}
+                    payload = {
+                        "contents": [
+                            {
+                                "parts": [
+                                    {"text": f"{system_prompt}\n\n{user_prompt}"}
+                                ]
+                            }
+                        ],
+                        "generationConfig": {
+                            "temperature": 0.2
+                        }
+                    }
+                    res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if res.status_code == 200:
+                        text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                        text = re.sub(r"^```[a-zA-Z]*\n", "", text)
+                        text = re.sub(r"\n```$", "", text)
+                        return text
+                elif "gpt" in model.lower() or "o1" in model.lower() or "openai" in model.lower():
+                    url = "https://api.openai.com/v1/chat/completions"
+                    headers = {
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json"
+                    }
+                    payload = {
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt}
+                        ],
+                        "temperature": 0.2
+                    }
+                    res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if res.status_code == 200:
+                        return res.json()["choices"][0]["message"]["content"].strip()
+            except Exception as api_err:
+                print(f"[LLMService] Warning: API follow-up note generation failed, using rule fallback: {api_err}")
+
+        # Local rule-based fallback generator
+        time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        return f"""=== SHIFT HANDOFF & FOLLOW-UP NOTE ===
+Incident ID: {inc_id}
+Date/Time: {time_str}
+Current State: {progress} - Handoff Scheduled for {scheduled_date}
+
+Summary of Completed Actions:
+Today, responding units {units} completed main suppression operations at Lat {lat:.4f}, Lon {lon:.4f}. Active large-scale combustion has been knocked down. Scene perimeter is established.
+
+Pending Issues & Open Risks:
+- Smoldering hotspots remaining in internal structure cavities.
+- Structural integrity concerns in secondary floors.
+- Hazardous dust containment active.
+
+Scheduled Tasks for Tomorrow ({scheduled_date}):
+1. Re-inspect scene for thermal hotspot reactivation.
+2. Conduct final overhaul and safety certification.
+3. {next_actions}
+
+Command Remarks:
+{remarks}"""
+
+    @classmethod
+    def generate_dept_handoff_note(
+        cls,
+        incident_dict: Dict[str, Any],
+        user_inputs: Dict[str, Any],
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        timeout: int = 30
+    ) -> str:
+        """Generates a professional department-to-department handoff note using LLM or local fallback."""
+        from datetime import datetime
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env_path = os.path.join(base_dir, ".env")
+        if os.path.exists(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                            k, v = line.split("=", 1)
+                            k, v = k.strip(), v.strip().strip('"').strip("'")
+                            if k and k not in os.environ:
+                                os.environ[k] = v
+            except Exception as env_err:
+                print(f"[LLMService] Warning: Failed to read .env file: {env_err}")
+
+        model = model or os.environ.get("LLM_MODEL")
+        api_key = api_key or os.environ.get("LLM_API_KEY")
+
+        # Extract values
+        inc_id = incident_dict.get("incident_id", "INC_UNKNOWN")
+        inc_type = incident_dict.get("type", "Structure Fire")
+        lat = incident_dict.get("lat", 13.04)
+        lon = incident_dict.get("lon", 80.24)
+        units = ", ".join(incident_dict.get("recommended_units") or ["APP01"])
+        
+        target_dept = user_inputs.get("target_dept", "POLICE")
+        reason = user_inputs.get("reason", "Perimeter security.")
+        remarks = user_inputs.get("remarks", "Fire operations completed.")
+
+        system_prompt = (
+            "You are a Senior Fire Command Officer writing an official INTER-DEPARTMENTAL TRANSFER & HANDOFF REPORT. "
+            "Write a highly professional, formal memo handing over control of the incident scene from the Tamil Nadu "
+            "Fire & Rescue Services (TNFRS) to another public administration department (e.g. Police, Medical, Civil authorities) "
+            "now that primary firefighting operations have successfully concluded.\n\n"
+            "Format of report:\n"
+            "=== TNFRS INTER-DEPARTMENTAL SCENE HANDOFF ===\n"
+            "Incident ID:\n"
+            "Lead Fire Suppression Crew: [Crew name/units]\n"
+            "Receiving Agency: [Agency name]\n"
+            "Transfer Date & Time: [Timestamp]\n"
+            "Completed Fire Containment Status:\n"
+            "[Brief professional summary confirming fire is fully extinguished/controlled by TNFRS]\n"
+            "Handoff Reason & Required Secondary Operations:\n"
+            "[List of tasks required from the receiving agency, e.g. security patrol, casualty triage, pollution control]\n"
+            "Special Directives / Safety Hazards Handed Over:\n"
+            "[Safety instructions regarding structural collapse, toxic ash, traffic barriers]\n"
+            "Authorized Crew Sign-off:\n"
+            "[Command remarks]\n\n"
+            "Strict rules:\n"
+            "- Return ONLY the completed report text. Do not include markdown blocks or conversational text."
+        )
+
+        user_prompt = (
+            f"Incident Data:\n"
+            f"- Incident ID: {inc_id}\n"
+            f"- Type: {inc_type}\n"
+            f"- Location: Lat {lat:.4f}, Lon {lon:.4f}\n"
+            f"- Responding Crews: {units}\n\n"
+            f"Department Handoff Inputs:\n"
+            f"- Receiving Department: {target_dept}\n"
+            f"- Secondary Tasks Needed: {reason}\n"
+            f"- Command Handoff Remarks: {remarks}"
+        )
+
+        if model and api_key and model.lower() != "mock":
+            try:
+                if "gemini" in model.lower():
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                    headers = {"Content-Type": "application/json"}
+                    payload = {
+                        "contents": [
+                            {
+                                "parts": [
+                                    {"text": f"{system_prompt}\n\n{user_prompt}"}
+                                ]
+                            }
+                        ],
+                        "generationConfig": {
+                            "temperature": 0.2
+                        }
+                    }
+                    res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if res.status_code == 200:
+                        text = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                        text = re.sub(r"^```[a-zA-Z]*\n", "", text)
+                        text = re.sub(r"\n```$", "", text)
+                        return text
+                elif "gpt" in model.lower() or "o1" in model.lower() or "openai" in model.lower():
+                    url = "https://api.openai.com/v1/chat/completions"
+                    headers = {
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json"
+                    }
+                    payload = {
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt}
+                        ],
+                        "temperature": 0.2
+                    }
+                    res = requests.post(url, headers=headers, json=payload, timeout=timeout)
+                    if res.status_code == 200:
+                        return res.json()["choices"][0]["message"]["content"].strip()
+            except Exception as api_err:
+                print(f"[LLMService] Warning: API handoff note generation failed, using rule fallback: {api_err}")
+
+        # Local rule-based fallback generator
+        time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        return f"""=== TNFRS INTER-DEPARTMENTAL SCENE HANDOFF ===
+Incident ID: {inc_id}
+Lead Fire Suppression Crew: TNFRS Chennai {units}
+Receiving Agency: {target_dept}
+Transfer Date & Time: {time_str}
+
+Completed Fire Containment Status:
+The active {inc_type.lower()} has been successfully contained and fully knocked down. Overhaul and hotspot cooling have been executed by TNFRS Crews. Thermal signature scans indicate no active combustion.
+
+Handoff Reason & Required Secondary Operations:
+{reason}
+
+Special Directives / Safety Hazards Handed Over:
+Please secure the perimeter and regulate traffic flow. Structural stability has not been certified; personnel should not enter building structures without safety gear.
+
+Authorized Crew Sign-off:
+{remarks}"""
