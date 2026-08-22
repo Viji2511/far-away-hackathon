@@ -13,7 +13,7 @@ import time
 import math
 import asyncio
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Dict, Tuple, Optional
 from pydantic import BaseModel
 
@@ -45,6 +45,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent if "__file__" in locals() else
 LOGS_DIR = BASE_DIR / "logs"
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 OVERRIDES_PATH = LOGS_DIR / "overrides.jsonl"
+ai_dispatch_log = []
 
 # -- Lazy-loaded singletons (initialised on first request, not at startup) ------
 # This keeps cold-start RAM under 512 MB so the app runs on free-tier hosts.
@@ -292,6 +293,19 @@ def get_units():
         for u in FLEET
     ]
 
+@app.get("/audit/log")
+def get_audit_log():
+    human_overrides = []
+    if OVERRIDES_PATH.exists():
+        with open(OVERRIDES_PATH, "r") as f:
+            human_overrides = [json.loads(line) for line in f if line.strip()]
+
+    return {
+        "ai_decisions": ai_dispatch_log,
+        "human_overrides": human_overrides,
+        "total": len(ai_dispatch_log) + len(human_overrides)
+    }
+
 @app.get("/coverage")
 def get_coverage():
     features = []
@@ -496,19 +510,43 @@ async def run_simulation_loop(websocket: WebSocket, scenario: str):
                         inc["reason"] = rec.escalation_reason
                         inc["trigger_type"] = rec.escalation_trigger
                         inc["recommended_units"] = rec.recommended_appliances
+                        ai_dispatch_log.append({
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "incident_id": inc["incident_id"],
+                            "decision_type": "AI_ESCALATION",
+                            "dispatcher_decision": f"Escalated — {inc.get('reason', 'Unknown reason')}",
+                            "approved_by": "AI System",
+                            "trigger_type": inc.get("trigger_type", "UNKNOWN")
+                        })
                     elif not rec.recommended_appliances:
                         # No units available to dispatch
                         inc["status"] = "no_unit_available"
+                        ai_dispatch_log.append({
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "incident_id": inc["incident_id"],
+                            "decision_type": "NO_UNIT",
+                            "dispatcher_decision": "No unit available — manual intervention required",
+                            "approved_by": "AI System",
+                            "trigger_type": "FLEET_EXHAUSTED"
+                        })
                         inc["recommended_units"] = []
                     else:
                         # Dispatch
                         inc["status"] = "dispatched"
                         inc["recommended_units"] = rec.recommended_appliances
+                        ai_dispatch_log.append({
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "incident_id": inc["incident_id"],
+                            "decision_type": "AI_DISPATCH",
+                            "dispatcher_decision": f"Auto-dispatched to {inc['recommended_units']}",
+                            "approved_by": "AI System",
+                            "trigger_type": "AUTO"
+                        })
                         for unit_id in rec.recommended_appliances:
                             for u in sim_fleet:
                                 if u.appliance_id == unit_id:
                                     u.available = False
-                                    u.eta_return = rec.predicted_response_time + 1200.0
+                                    u.eta_return = rec.predicted_response_time + 3600.0
                                     # Move to incident site
                                     u.latitude = inc["lat"]
                                     u.longitude = inc["lon"]

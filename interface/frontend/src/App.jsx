@@ -70,6 +70,7 @@ export default function App() {
   const map = useRef(null);
   const socket = useRef(null);
   const markersRef = useRef([]);
+  const unitMarkersRef = useRef({});
 
   // Initialize Maplibre Map with Positron Light Theme
   useEffect(() => {
@@ -150,26 +151,45 @@ export default function App() {
   useEffect(() => {
     if (!map.current) return;
 
-    // Clear old markers
-    markersRef.current.forEach(m => m.remove());
-    markersRef.current = [];
+    // Remove unit markers that are no longer present
+    const unitIds = new Set(units.map(u => u.unit_id));
+    Object.entries(unitMarkersRef.current).forEach(([unitId, marker]) => {
+      if (!unitIds.has(unitId)) {
+        marker.remove();
+        delete unitMarkersRef.current[unitId];
+      }
+    });
 
-    // Add unit markers (styled as clean grey circles with white index, matching Dribbble)
+    // Add or update unit markers (styled as clean grey circles with white index, matching Dribbble)
     units.forEach(u => {
-      const el = document.createElement("div");
-      el.className = `w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white font-mono font-bold text-[9px] transition-all duration-300 ${
-        u.available 
-          ? "bg-slate-900 hover:bg-slate-800 hover:scale-110" 
+      const className = `w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white font-mono font-bold text-[9px] transition-all duration-300 ${
+        u.available
+          ? "bg-slate-900 hover:bg-slate-800 hover:scale-110"
           : "bg-slate-300 text-slate-650 opacity-60 border-dashed"
       }`;
-      
-      el.innerHTML = `<span title="Unit: ${u.unit_id} (${u.appliance_type})">${u.unit_id.replace("APP", "")}</span>`;
-      
-      const marker = new maplibregl.Marker({ element: el })
+      const innerHTML = `<span title="Unit: ${u.unit_id} (${u.appliance_type})">${u.unit_id.replace("APP", "")}</span>`;
+      const existingMarker = unitMarkersRef.current[u.unit_id];
+
+      if (existingMarker) {
+        existingMarker.setLngLat([u.lon, u.lat]);
+        const existingElement = existingMarker.getElement();
+        existingElement.className = className;
+        existingElement.innerHTML = innerHTML;
+        return;
+      }
+
+      const el = document.createElement("div");
+      el.className = className;
+      el.innerHTML = innerHTML;
+
+      unitMarkersRef.current[u.unit_id] = new maplibregl.Marker({ element: el })
         .setLngLat([u.lon, u.lat])
         .addTo(map.current);
-      markersRef.current.push(marker);
     });
+
+    // Clear old incident markers
+    markersRef.current.forEach(m => m.remove());
+    markersRef.current = [];
 
     // Add incident markers (styled as dark circular markers with fire icons/numbers)
     incidents.forEach(inc => {
@@ -224,6 +244,30 @@ export default function App() {
       if (data.type === "simulation_step") {
         setUnits(data.units);
         setIncidents(data.incidents);
+        setOverridesLog(prev => {
+          const loggedIncidentIds = new Set(prev.map(log => log.incident_id));
+          const aiDecisions = data.incidents
+            .filter(inc =>
+              (inc.status === "dispatched" || inc.status === "escalated" || inc.status === "no_unit_available") &&
+              !loggedIncidentIds.has(inc.incident_id)
+            )
+            .map(inc => ({
+              timestamp: new Date().toLocaleTimeString(),
+              incident_id: inc.incident_id,
+              dispatcher_decision:
+                inc.status === "dispatched"
+                  ? `AI dispatched to ${inc.recommended_units?.join(", ") || "unknown"}`
+                  : inc.status === "escalated"
+                    ? `AI escalated — ${inc.reason || inc.trigger_type || "unknown"}`
+                    : "No unit available — manual required",
+              approved_by: "AI System",
+              trigger_type: inc.trigger_type ||
+                (inc.status === "dispatched" ? "AUTO" :
+                  inc.status === "no_unit_available" ? "FLEET_EXHAUSTED" : "ESCALATION")
+            }));
+
+          return aiDecisions.length > 0 ? [...prev, ...aiDecisions] : prev;
+        });
         setClockTime(data.clock);
         setSimStep(data.step);
 
@@ -998,8 +1042,22 @@ export default function App() {
                   Overridden to <strong className="text-slate-800 font-mono text-[9px]">{log.dispatcher_decision}</strong>.
                 </p>
                 <div>
-                  <span className="inline-block text-[8px] font-black uppercase px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-100 rounded-full font-mono">
-                    {log.trigger_type}
+                  <span className={`inline-block text-[8px] font-black uppercase px-2 py-0.5 border rounded-full font-mono ${
+                    log.approved_by === "AI System" && log.trigger_type === "AUTO"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-100"
+                      : log.approved_by === "AI System" && log.trigger_type === "FLEET_EXHAUSTED"
+                        ? "bg-rose-50 text-rose-700 border-rose-100"
+                        : log.approved_by === "AI System"
+                          ? "bg-blue-50 text-blue-700 border-blue-100"
+                          : "bg-amber-50 text-amber-700 border-amber-100"
+                  }`}>
+                    {log.approved_by === "AI System" && log.trigger_type === "AUTO"
+                      ? "AI_AUTO"
+                      : log.approved_by === "AI System" && log.trigger_type === "FLEET_EXHAUSTED"
+                        ? "FLEET_EXHAUSTED"
+                        : log.approved_by === "AI System"
+                          ? "AI_ESCALATION"
+                          : log.trigger_type}
                   </span>
                 </div>
               </div>
