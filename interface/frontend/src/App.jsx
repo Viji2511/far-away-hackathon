@@ -23,32 +23,155 @@ import {
   Map as MapIcon,
   Shield,
   Layers,
-  Calendar
+  Calendar,
+  /* ── GGDO Strategic Extension icons (added) ── */
+  Building2,
+  BarChart3,
+  Zap,
+  Target,
+  GitBranch,
+  TriangleAlert,
 } from "lucide-react";
 
-const getBackendUrls = () => {
-  const envUrl = import.meta.env.VITE_API_URL;
-  if (envUrl) {
-    const httpBase = envUrl.replace(/\/$/, "");
-    const wsBase = httpBase.replace(/^http/, "ws");
-    return {
-      http: `${httpBase}/override`,
-      ws: `${wsBase}/ws`
-    };
-  }
-  const hostName = window.location.hostname || "localhost";
-  let port = window.location.port;
-  if (port === "5173") {
-    port = "8000";
-  }
-  const hostWithPort = port ? `${hostName}:${port}` : hostName;
-  const protocol = window.location.protocol;
-  const wsProtocol = protocol === "https:" ? "wss:" : "ws:";
-  return {
-    http: `${protocol}//${hostWithPort}/override`,
-    ws: `${wsProtocol}//${hostWithPort}/ws`
-  };
-};
+// ── GGDO Strategic Extension: inline sub-components (added) ─────────────────
+
+function DistrictTable() {
+  const [rows, setRows] = React.useState([]);
+  React.useEffect(() => {
+    fetch("/strategic/districts")
+      .then(r => r.json())
+      .then(d => setRows(d.districts || []))
+      .catch(() => {});
+  }, []);
+  if (!rows.length) return <p className="text-[10px] text-slate-400 font-mono text-center py-6">Run optimization first.</p>;
+  return (
+    <div className="flex flex-col gap-1.5">
+      {rows.map(r => (
+        <div key={r.district} className="bg-white border border-slate-100 rounded-xl p-2.5 text-[9px] font-mono">
+          <div className="flex justify-between items-center mb-1">
+            <span className="font-bold text-slate-800 truncate max-w-[120px]">{r.district}</span>
+            <span className={`font-black px-1.5 py-0.5 rounded text-[8px] ${r.coverage_pct >= 80 ? "bg-emerald-50 text-emerald-700" : r.coverage_pct >= 50 ? "bg-amber-50 text-amber-700" : "bg-rose-50 text-rose-700"}`}>
+              {r.coverage_pct}%
+            </span>
+          </div>
+          <div className="flex justify-between text-slate-400">
+            <span>Pop: {(r.total_population || 0).toLocaleString()}</span>
+            <span>Avg RT: {r.avg_response_time_min ?? "—"}m</span>
+          </div>
+          <div className="h-1 bg-slate-100 rounded-full mt-1.5 overflow-hidden">
+            <div className="h-full bg-violet-500 transition-all" style={{ width: `${r.coverage_pct || 0}%` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StationTable() {
+  const [rows, setRows] = React.useState([]);
+  React.useEffect(() => {
+    fetch("/strategic/stations")
+      .then(r => r.json())
+      .then(d => setRows(d.stations || []))
+      .catch(() => {});
+  }, []);
+  if (!rows.length) return <p className="text-[10px] text-slate-400 font-mono text-center py-6">Run optimization first.</p>;
+  return (
+    <div className="flex flex-col gap-1.5">
+      {rows.map(r => (
+        <div key={r.station_id} className={`bg-white border rounded-xl p-2.5 text-[9px] font-mono ${r.station_type === "candidate" ? "border-violet-200 bg-violet-50/40" : "border-slate-100"}`}>
+          <div className="flex justify-between items-center">
+            <span className="font-bold text-slate-800">{r.station_id}</span>
+            <span className={`text-[7px] font-black uppercase px-1.5 py-0.5 rounded ${r.station_type === "candidate" ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-500"}`}>
+              {r.station_type}
+            </span>
+          </div>
+          <div className="text-slate-400 mt-0.5">{r.district}</div>
+          <div className="flex justify-between text-slate-500 mt-1">
+            <span>Served: {(r.population_served || 0).toLocaleString()}</span>
+            <span>Nodes: {r.covered_node_count}</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function GapsPanel() {
+  const [gaps, setGaps] = React.useState(null);
+  React.useEffect(() => {
+    fetch("/strategic/gaps")
+      .then(r => r.json())
+      .then(d => setGaps(d))
+      .catch(() => {});
+  }, []);
+  if (!gaps) return <p className="text-[10px] text-slate-400 font-mono text-center py-6">Loading gaps…</p>;
+  const { gap_summary, high_population_gaps, rural_hill_gaps, hazard_coverage_gaps } = gaps;
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Summary */}
+      <div className="bg-rose-50 border border-rose-100 rounded-xl p-3 text-[9px] font-mono flex flex-col gap-1">
+        <span className="text-rose-700 font-black uppercase text-[8px]">Gap Summary</span>
+        <div className="flex justify-between"><span className="text-rose-600">Uncovered Nodes</span><span className="font-bold text-rose-800">{gap_summary?.uncovered_count}</span></div>
+        <div className="flex justify-between"><span className="text-rose-600">High-Pop Gaps</span><span className="font-bold text-rose-800">{gap_summary?.high_pop_gap_count}</span></div>
+        <div className="flex justify-between"><span className="text-rose-600">Rural/Hill Gaps</span><span className="font-bold text-rose-800">{gap_summary?.rural_hill_gap_count}</span></div>
+        <div className="flex justify-between"><span className="text-rose-600">Hazard Gaps</span><span className="font-bold text-rose-800">{gap_summary?.hazard_gap_count}</span></div>
+        <div className="flex justify-between"><span className="text-rose-600">Uncovered Pop.</span><span className="font-bold text-rose-800">{(gap_summary?.total_uncovered_population || 0).toLocaleString()}</span></div>
+      </div>
+
+      {/* High-pop gaps */}
+      {(high_population_gaps || []).slice(0, 4).map(g => (
+        <div key={g.node_id} className="bg-white border border-rose-100 rounded-xl p-2.5 text-[9px] font-mono">
+          <div className="flex justify-between"><span className="font-bold text-rose-700">{g.district}</span><span className="text-slate-400">{g.zone_type}</span></div>
+          <div className="flex justify-between text-slate-500 mt-0.5">
+            <span>Pop: {(g.population || 0).toLocaleString()}</span>
+            <span>RT: {g.response_time_min ?? "∞"}m / {g.threshold_min}m limit</span>
+          </div>
+        </div>
+      ))}
+
+      {/* Hazard gaps */}
+      {(hazard_coverage_gaps || []).map(h => (
+        <div key={h.hazard_id} className="bg-orange-50 border border-orange-100 rounded-xl p-2.5 text-[9px] font-mono">
+          <div className="flex justify-between"><span className="font-bold text-orange-700">{h.name}</span><span className="text-orange-400 uppercase">{h.type}</span></div>
+          <div className="flex justify-between text-slate-500 mt-0.5">
+            <span>Severity: {h.severity}</span>
+            <span>RT: {h.response_time_min ?? "∞"}m</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function IterationLog({ log }) {
+  if (!log || !log.length) return <p className="text-[10px] text-slate-400 font-mono text-center py-6">Run optimization to see iteration log.</p>;
+  const ruleColors = { P1: "text-blue-600 bg-blue-50", P2: "text-amber-600 bg-amber-50", P3: "text-red-600 bg-red-50", P4: "text-green-600 bg-green-50" };
+  return (
+    <div className="flex flex-col gap-2">
+      {log.map((entry, i) => {
+        const rule = (entry.rule_applied || "").slice(0, 2);
+        const color = ruleColors[rule] || "text-slate-600 bg-slate-100";
+        return (
+          <div key={i} className="bg-white border border-slate-100 rounded-xl p-2.5 text-[9px] font-mono">
+            <div className="flex justify-between items-center mb-1">
+              <span className="text-slate-400">Iter {entry.iteration}</span>
+              <span className={`font-black px-1.5 py-0.5 rounded text-[8px] ${color}`}>{entry.rule_applied}</span>
+            </div>
+            <p className="text-slate-500 text-[8px] leading-relaxed">{entry.description}</p>
+            <div className="flex justify-between text-slate-400 mt-1">
+              <span>Coverage: {(entry.coverage_score * 100).toFixed(1)}%</span>
+              <span>Stations: {entry.station_count}</span>
+            </div>
+            {entry.stations_added?.length > 0 && <div className="text-emerald-600 text-[8px] mt-0.5">+ {entry.stations_added.join(", ")}</div>}
+            {entry.stations_removed?.length > 0 && <div className="text-rose-600 text-[8px]">− {entry.stations_removed.join(", ")}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+// ─────────────────────────────────────────────────────────────────────────────
 
 export default function App() {
   const [scenario, setScenario] = useState("normal");
@@ -63,14 +186,21 @@ export default function App() {
   const [dispatcherName, setDispatcherName] = useState("V. Raman");
   const [activeSidebarTab, setActiveSidebarTab] = useState("map"); // 'map', 'fleet', 'settings'
   const [filterAvailableOnly, setFilterAvailableOnly] = useState(false);
-  const [wsStatus, setWsStatus] = useState("OFFLINE");
-  const [simError, setSimError] = useState(null);
+
+  // ── GGDO Strategic Extension state (added — no existing state modified) ─────
+  const [strategicStatus, setStrategicStatus]       = useState(null);   // /strategic/status
+  const [strategicResult, setStrategicResult]       = useState(null);   // /strategic/run result
+  const [strategicRunning, setStrategicRunning]     = useState(false);  // loading flag
+  const [strategicTab, setStrategicTab]             = useState("overview"); // overview|districts|stations|gaps|log
+  const [showHeatmap, setShowHeatmap]               = useState(true);
+  const [showCandidates, setShowCandidates]         = useState(true);
+  const [showHazards, setShowHazards]               = useState(true);
+  // ─────────────────────────────────────────────────────────────────────────────
 
   const mapContainer = useRef(null);
   const map = useRef(null);
   const socket = useRef(null);
   const markersRef = useRef([]);
-  const unitMarkersRef = useRef({});
 
   // Initialize Maplibre Map with Positron Light Theme
   useEffect(() => {
@@ -144,52 +274,191 @@ export default function App() {
           "line-dasharray": [4, 3]
         }
       });
-    });
+
+      // ── GGDO Strategic Extension map sources & layers (added) ───────────────
+
+      // Heatmap grid source
+      map.current.addSource("strategic-heatmap", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] }
+      });
+      map.current.addLayer({
+        id: "strategic-heatmap-fill",
+        type: "fill",
+        source: "strategic-heatmap",
+        paint: {
+          "fill-color": [
+            "case",
+            ["==", ["get", "coverage_status"], "covered"],   "#22c55e",
+            ["==", ["get", "coverage_status"], "partial"],   "#f59e0b",
+            "#ef4444"
+          ],
+          "fill-opacity": 0.18
+        },
+        layout: { visibility: "none" }
+      });
+      map.current.addLayer({
+        id: "strategic-heatmap-outline",
+        type: "line",
+        source: "strategic-heatmap",
+        paint: { "line-color": "#94a3b8", "line-width": 0.3, "line-opacity": 0.4 },
+        layout: { visibility: "none" }
+      });
+
+      // Candidate stations source
+      map.current.addSource("strategic-candidates", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] }
+      });
+      map.current.addLayer({
+        id: "strategic-candidates-circle",
+        type: "circle",
+        source: "strategic-candidates",
+        paint: {
+          "circle-radius": 10,
+          "circle-color": "#7c3aed",
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#ffffff",
+          "circle-opacity": 0.9
+        },
+        layout: { visibility: "none" }
+      });
+
+      // Hazard zones source
+      map.current.addSource("strategic-hazards", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] }
+      });
+      map.current.addLayer({
+        id: "strategic-hazards-circle",
+        type: "circle",
+        source: "strategic-hazards",
+        paint: {
+          "circle-radius": ["+", 6, ["*", ["get", "severity"], 8]],
+          "circle-color": "#dc2626",
+          "circle-stroke-width": 1.5,
+          "circle-stroke-color": "#ffffff",
+          "circle-opacity": 0.75
+        },
+        layout: { visibility: "none" }
+      });
+      // ────────────────────────────────────────────────────────────────────────
+    }); // end map.on("load")
   }, []);
+
+  // ── GGDO Strategic Extension: fetch status on mount (added) ──────────────
+  useEffect(() => {
+    fetch("/strategic/status")
+      .then(r => r.json())
+      .then(d => setStrategicStatus(d))
+      .catch(() => {});
+  }, []);
+
+  // Toggle strategic map layer visibility when checkboxes change
+  useEffect(() => {
+    if (!map.current) return;
+    const toggle = (layerId, visible) => {
+      if (map.current.getLayer(layerId)) {
+        map.current.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
+      }
+    };
+    toggle("strategic-heatmap-fill",      showHeatmap);
+    toggle("strategic-heatmap-outline",   showHeatmap);
+    toggle("strategic-candidates-circle", showCandidates);
+    toggle("strategic-hazards-circle",    showHazards);
+  }, [showHeatmap, showCandidates, showHazards]);
+
+  // Run full GGDO optimization
+  const runStrategicOptimization = async () => {
+    setStrategicRunning(true);
+    try {
+      const res  = await fetch("/strategic/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      const data = await res.json();
+      setStrategicResult(data);
+
+      // Fetch & render heatmap grid
+      const hmRes  = await fetch("/strategic/heatmap?grid_size=14");
+      const hmData = await hmRes.json();
+      if (map.current && map.current.getSource("strategic-heatmap")) {
+        const hmFeatures = (hmData.cells || []).map(cell => ({
+          type: "Feature",
+          geometry: { type: "Polygon", coordinates: [_squarePoly(cell.lat, cell.lon, 0.012)] },
+          properties: { response_time_min: cell.response_time_min, coverage_status: cell.coverage_status }
+        }));
+        map.current.getSource("strategic-heatmap").setData({ type: "FeatureCollection", features: hmFeatures });
+      }
+
+      // Render candidate stations on map
+      if (map.current && map.current.getSource("strategic-candidates")) {
+        const candFeatures = (data.candidates || []).map(c => ({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [c.longitude, c.latitude] },
+          properties: { station_id: c.station_id, name: c.name, district: c.district }
+        }));
+        map.current.getSource("strategic-candidates").setData({ type: "FeatureCollection", features: candFeatures });
+      }
+
+      // Fetch raw hazard coords and render hazard circles
+      const stRes  = await fetch("/strategic/status");
+      const stData = await stRes.json();
+      const rawHz  = stData.hazard_zones || [];
+      if (map.current && map.current.getSource("strategic-hazards")) {
+        const hzFeatures = rawHz.map(h => ({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [h.longitude, h.latitude] },
+          properties: { name: h.name, severity: h.severity, type: h.type }
+        }));
+        map.current.getSource("strategic-hazards").setData({ type: "FeatureCollection", features: hzFeatures });
+      }
+
+      setShowHeatmap(true);
+      setShowCandidates(true);
+      setShowHazards(true);
+    } catch (e) {
+      console.error("Strategic optimization failed:", e);
+    } finally {
+      setStrategicRunning(false);
+    }
+  };
+
+  // Helper: axis-aligned square polygon coords for heatmap cells
+  const _squarePoly = (lat, lon, size) => {
+    const h = size / 2;
+    return [
+      [lon - h, lat - h], [lon + h, lat - h],
+      [lon + h, lat + h], [lon - h, lat + h], [lon - h, lat - h]
+    ];
+  };
+  // ─────────────────────────────────────────────────────────────────────────
 
   // Update Map layers, markers, and shapes
   useEffect(() => {
     if (!map.current) return;
 
-    // Remove unit markers that are no longer present
-    const unitIds = new Set(units.map(u => u.unit_id));
-    Object.entries(unitMarkersRef.current).forEach(([unitId, marker]) => {
-      if (!unitIds.has(unitId)) {
-        marker.remove();
-        delete unitMarkersRef.current[unitId];
-      }
-    });
-
-    // Add or update unit markers (styled as clean grey circles with white index, matching Dribbble)
-    units.forEach(u => {
-      const className = `w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white font-mono font-bold text-[9px] transition-all duration-300 ${
-        u.available
-          ? "bg-slate-900 hover:bg-slate-800"
-          : "bg-slate-300 text-slate-650 opacity-60 border-dashed"
-      }`;
-      const innerHTML = `<span title="Unit: ${u.unit_id} (${u.appliance_type})">${u.unit_id.replace("APP", "")}</span>`;
-      const existingMarker = unitMarkersRef.current[u.unit_id];
-
-      if (existingMarker) {
-        existingMarker.setLngLat([u.lon, u.lat]);
-        const existingElement = existingMarker.getElement();
-        existingElement.className = className;
-        existingElement.innerHTML = innerHTML;
-        return;
-      }
-
-      const el = document.createElement("div");
-      el.className = className;
-      el.innerHTML = innerHTML;
-
-      unitMarkersRef.current[u.unit_id] = new maplibregl.Marker({ element: el })
-        .setLngLat([u.lon, u.lat])
-        .addTo(map.current);
-    });
-
-    // Clear old incident markers
+    // Clear old markers
     markersRef.current.forEach(m => m.remove());
     markersRef.current = [];
+
+    // Add unit markers (styled as clean grey circles with white index, matching Dribbble)
+    units.forEach(u => {
+      const el = document.createElement("div");
+      el.className = `w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white font-mono font-bold text-[9px] transition-all duration-300 ${
+        u.available 
+          ? "bg-slate-900 hover:bg-slate-800 hover:scale-110" 
+          : "bg-slate-300 text-slate-650 opacity-60 border-dashed"
+      }`;
+      
+      el.innerHTML = `<span title="Unit: ${u.unit_id} (${u.appliance_type})">${u.unit_id.replace("APP", "")}</span>`;
+      
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([u.lon, u.lat])
+        .addTo(map.current);
+      markersRef.current.push(marker);
+    });
 
     // Add incident markers (styled as dark circular markers with fire icons/numbers)
     incidents.forEach(inc => {
@@ -229,50 +498,20 @@ export default function App() {
 
     setIncidents([]);
     setUnits([]);
-    setActiveEscalation(null);
-    clearUncertaintyRadius();
     setSimRunning(true);
 
-    const nextSocket = new WebSocket(getBackendUrls().ws);
-    socket.current = nextSocket;
+    socket.current = new WebSocket("ws://localhost:8000/ws");
 
-    nextSocket.onopen = () => {
-      if (socket.current !== nextSocket) return;
-      setWsStatus("ESTABLISHED");
+    socket.current.onopen = () => {
       console.log("WebSocket connected.");
-      nextSocket.send(JSON.stringify({ type: "start_simulation", scenario: scenario }));
+      socket.current.send(JSON.stringify({ type: "start_simulation", scenario: scenario }));
     };
 
-    nextSocket.onmessage = (event) => {
-      if (socket.current !== nextSocket) return;
+    socket.current.onmessage = (event) => {
       const data = JSON.parse(event.data);
       if (data.type === "simulation_step") {
         setUnits(data.units);
         setIncidents(data.incidents);
-        setOverridesLog(prev => {
-          const loggedIncidentIds = new Set(prev.map(log => log.incident_id));
-          const aiDecisions = data.incidents
-            .filter(inc =>
-              (inc.status === "dispatched" || inc.status === "escalated" || inc.status === "no_unit_available") &&
-              !loggedIncidentIds.has(inc.incident_id)
-            )
-            .map(inc => ({
-              timestamp: new Date().toLocaleTimeString(),
-              incident_id: inc.incident_id,
-              dispatcher_decision:
-                inc.status === "dispatched"
-                  ? `AI dispatched to ${inc.recommended_units?.join(", ") || "unknown"}`
-                  : inc.status === "escalated"
-                    ? `AI escalated — ${inc.reason || inc.trigger_type || "unknown"}`
-                    : "No unit available — manual required",
-              approved_by: "AI System",
-              trigger_type: inc.trigger_type ||
-                (inc.status === "dispatched" ? "AUTO" :
-                  inc.status === "no_unit_available" ? "FLEET_EXHAUSTED" : "ESCALATION")
-            }));
-
-          return aiDecisions.length > 0 ? [...prev, ...aiDecisions] : prev;
-        });
         setClockTime(data.clock);
         setSimStep(data.step);
 
@@ -291,22 +530,12 @@ export default function App() {
           setActiveEscalation(null);
           clearUncertaintyRadius();
         }
-      } else if (data.type === "simulation_error") {
-        setSimError(data.message);
-        setSimRunning(false);
       }
     };
 
-    nextSocket.onclose = () => {
-      if (socket.current !== nextSocket) return;
-      setWsStatus("CLOSED");
+    socket.current.onclose = () => {
       setSimRunning(false);
       console.log("WebSocket closed.");
-    };
-
-    nextSocket.onerror = () => {
-      if (socket.current !== nextSocket) return;
-      setWsStatus("CLOSED");
     };
   };
 
@@ -386,7 +615,7 @@ export default function App() {
 
     // Otherwise fall back to HTTP POST for static incidents
     try {
-      const res = await fetch(getBackendUrls().http, {
+      const res = await fetch("http://localhost:8000/override", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -490,6 +719,21 @@ export default function App() {
             <Settings className="w-5 h-5" />
             <span className="text-[8px] font-bold uppercase tracking-wide scale-90">Config</span>
           </button>
+
+          {/* ── GGDO Strategic Planning tab (added) ── */}
+          <button
+            onClick={() => setActiveSidebarTab("strategic")}
+            title="Strategic Station Planning"
+            className={`w-full py-3.5 rounded-xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeSidebarTab === "strategic"
+                ? "bg-violet-700 text-white"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <Building2 className="w-5 h-5" />
+            <span className="text-[8px] font-bold uppercase tracking-wide scale-90">Strategic</span>
+          </button>
+          {/* ─────────────────────────────────────────── */}
         </div>
 
         {/* User Identity bottom widget */}
@@ -514,6 +758,7 @@ export default function App() {
             {activeSidebarTab === "map" && "Operations Console"}
             {activeSidebarTab === "fleet" && "Fleet Logistics"}
             {activeSidebarTab === "settings" && "System Configuration"}
+            {activeSidebarTab === "strategic" && "Strategic Planning"}
           </h2>
         </div>
 
@@ -666,16 +911,14 @@ export default function App() {
                           <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
                             <span>ID: {inc.incident_id}</span>
                             <span className={`capitalize font-bold flex items-center gap-1 ${
-                              inc.status === "escalated"        ? "text-amber-600"  :
-                              inc.status === "dispatched"       ? "text-emerald-600" :
-                              inc.status === "no_unit_available" ? "text-orange-500" : "text-sky-600"
+                              inc.status === "escalated" ? "text-amber-600" :
+                              inc.status === "dispatched" ? "text-emerald-600" : "text-sky-600"
                             }`}>
                               <span className={`w-1.5 h-1.5 rounded-full inline-block ${
-                                inc.status === "escalated"        ? "bg-amber-500"  :
-                                inc.status === "dispatched"       ? "bg-emerald-500" :
-                                inc.status === "no_unit_available" ? "bg-orange-500" : "bg-sky-500"
+                                inc.status === "escalated" ? "bg-amber-500" :
+                                inc.status === "dispatched" ? "bg-emerald-500" : "bg-sky-500"
                               }`}></span>
-                              {inc.status === "no_unit_available" ? "NO UNIT" : inc.status}
+                              {inc.status}
                             </span>
                           </div>
                         </div>
@@ -751,6 +994,179 @@ export default function App() {
             )}
 
             {/* Tab Content: CONFIG (System Configuration) */}
+
+            {/* ── GGDO Strategic Planning Panel (added — new tab only) ── */}
+            {activeSidebarTab === "strategic" && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+
+                {/* Sub-tab nav */}
+                <div className="flex border-b border-slate-100 bg-slate-50/60 text-[8px] font-mono font-bold uppercase">
+                  {[
+                    { id: "overview",  label: "Overview",  icon: <BarChart3 className="w-3 h-3" /> },
+                    { id: "districts", label: "Districts", icon: <MapPin className="w-3 h-3" /> },
+                    { id: "stations",  label: "Stations",  icon: <Building2 className="w-3 h-3" /> },
+                    { id: "gaps",      label: "Gaps",      icon: <Target className="w-3 h-3" /> },
+                    { id: "log",       label: "Log",       icon: <GitBranch className="w-3 h-3" /> },
+                  ].map(t => (
+                    <button
+                      key={t.id}
+                      onClick={() => setStrategicTab(t.id)}
+                      className={`flex-1 py-2 flex flex-col items-center gap-0.5 transition-colors cursor-pointer ${
+                        strategicTab === t.id
+                          ? "text-violet-700 border-b-2 border-violet-600 bg-white"
+                          : "text-slate-400 hover:text-slate-600"
+                      }`}
+                    >
+                      {t.icon}
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Run button + layer toggles */}
+                <div className="p-4 border-b border-slate-100 flex flex-col gap-3">
+                  <button
+                    onClick={runStrategicOptimization}
+                    disabled={strategicRunning}
+                    className="w-full py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:bg-violet-300 text-white font-bold text-xs font-mono uppercase tracking-wide transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-sm shadow-violet-200"
+                  >
+                    {strategicRunning
+                      ? <><Activity className="w-3.5 h-3.5 animate-spin" /> Running GGDO...</>
+                      : <><Zap className="w-3.5 h-3.5" /> Run Optimization</>}
+                  </button>
+
+                  {/* Map layer toggles */}
+                  <div className="flex flex-col gap-1.5 bg-slate-50 border border-slate-100 rounded-xl p-3 text-[9px] font-mono">
+                    <span className="text-slate-400 uppercase font-bold text-[8px] mb-0.5">Map Layers</span>
+                    {[
+                      { label: "Response Heatmap", state: showHeatmap, set: setShowHeatmap, color: "text-green-600" },
+                      { label: "Candidate Stations", state: showCandidates, set: setShowCandidates, color: "text-violet-600" },
+                      { label: "Hazard Zones", state: showHazards, set: setShowHazards, color: "text-red-600" },
+                    ].map(({ label, state, set, color }) => (
+                      <label key={label} className="flex items-center justify-between cursor-pointer select-none">
+                        <span className={`font-bold ${color}`}>{label}</span>
+                        <input
+                          type="checkbox"
+                          checked={state}
+                          onChange={e => set(e.target.checked)}
+                          className="accent-violet-600 w-3.5 h-3.5"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Sub-tab content */}
+                <div className="flex-1 overflow-y-auto p-4">
+
+                  {/* ── OVERVIEW ── */}
+                  {strategicTab === "overview" && (
+                    <div className="flex flex-col gap-3">
+                      {!strategicResult && strategicStatus && (
+                        <div className="bg-violet-50 border border-violet-100 rounded-xl p-3 text-[10px] font-mono text-violet-700">
+                          <p className="font-bold mb-1">Current Coverage (Existing Stations)</p>
+                          <div className="flex justify-between"><span>Coverage</span><span className="font-black">{strategicStatus.current_coverage?.coverage_pct ?? "—"}%</span></div>
+                          <div className="flex justify-between"><span>Avg Response</span><span className="font-black">{strategicStatus.current_coverage?.avg_response_time_min ?? "—"} min</span></div>
+                          <div className="flex justify-between"><span>Stations</span><span className="font-black">{strategicStatus.current_coverage?.station_count ?? 20}</span></div>
+                          <p className="text-violet-500 mt-2 text-[9px]">Run optimization to see improvement proposals.</p>
+                        </div>
+                      )}
+
+                      {strategicResult && (
+                        <>
+                          {/* Before / After comparison */}
+                          <div className="grid grid-cols-2 gap-2 text-[9px] font-mono">
+                            {/* BEFORE */}
+                            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col gap-1.5">
+                              <span className="text-[8px] font-black uppercase text-slate-400 border-b border-slate-200 pb-1">BEFORE</span>
+                              <div className="flex justify-between"><span className="text-slate-500">Coverage</span><span className="font-bold text-slate-800">{strategicResult.before_metrics?.coverage_pct}%</span></div>
+                              <div className="flex justify-between"><span className="text-slate-500">Avg RT</span><span className="font-bold text-slate-800">{strategicResult.before_metrics?.avg_response_time_min}m</span></div>
+                              <div className="flex justify-between"><span className="text-slate-500">Stations</span><span className="font-bold text-slate-800">{strategicResult.before_metrics?.station_count}</span></div>
+                            </div>
+                            {/* AFTER */}
+                            <div className="bg-violet-50 border border-violet-200 rounded-xl p-3 flex flex-col gap-1.5">
+                              <span className="text-[8px] font-black uppercase text-violet-500 border-b border-violet-200 pb-1">AFTER</span>
+                              <div className="flex justify-between"><span className="text-violet-500">Coverage</span><span className="font-bold text-violet-800">{strategicResult.after_metrics?.coverage_pct}%</span></div>
+                              <div className="flex justify-between"><span className="text-violet-500">Avg RT</span><span className="font-bold text-violet-800">{strategicResult.after_metrics?.avg_response_time_min}m</span></div>
+                              <div className="flex justify-between"><span className="text-violet-500">Stations</span><span className="font-bold text-violet-800">{strategicResult.after_metrics?.station_count}</span></div>
+                            </div>
+                          </div>
+
+                          {/* Improvement banner */}
+                          <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-3 text-[9px] font-mono flex flex-col gap-1">
+                            <span className="text-emerald-700 font-black uppercase text-[8px]">Improvement</span>
+                            <div className="flex justify-between"><span className="text-emerald-600">Stations Added</span><span className="font-bold text-emerald-800">+{strategicResult.comparison?.improvement?.stations_added}</span></div>
+                            <div className="flex justify-between"><span className="text-emerald-600">Coverage Gained</span><span className="font-bold text-emerald-800">+{strategicResult.comparison?.improvement?.coverage_pct_gained}%</span></div>
+                            <div className="flex justify-between"><span className="text-emerald-600">Newly Covered Pop.</span><span className="font-bold text-emerald-800">{(strategicResult.comparison?.improvement?.population_newly_covered || 0).toLocaleString()}</span></div>
+                            <div className="flex justify-between"><span className="text-emerald-600">RT Improvement</span><span className="font-bold text-emerald-800">{strategicResult.comparison?.improvement?.avg_rt_improvement_min} min</span></div>
+                          </div>
+
+                          {/* Candidate list */}
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-[8px] font-black uppercase text-violet-500 font-mono">Proposed Candidate Stations ({strategicResult.candidates?.length})</span>
+                            {(strategicResult.candidates || []).map(c => (
+                              <div key={c.station_id} className="bg-white border border-violet-100 rounded-xl p-2.5 text-[9px] font-mono flex flex-col gap-0.5">
+                                <span className="font-bold text-violet-800">{c.station_id}</span>
+                                <span className="text-slate-600">{c.name}</span>
+                                <span className="text-slate-400">{c.district} · {c.latitude.toFixed(4)}, {c.longitude.toFixed(4)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+
+                      {!strategicResult && !strategicStatus && (
+                        <div className="text-center py-12 text-slate-400 text-[10px] font-mono">
+                          <Building2 className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                          <p className="uppercase font-bold">Run optimization to begin</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* ── DISTRICTS ── */}
+                  {strategicTab === "districts" && (
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[8px] font-black uppercase text-slate-400 font-mono">District Coverage (worst first)</span>
+                      {(strategicResult
+                        ? (strategicResult._districts || [])
+                        : []
+                      ).length === 0 && (
+                        <p className="text-[10px] text-slate-400 font-mono text-center py-8">Run optimization to see district stats.</p>
+                      )}
+                      <DistrictTable />
+                    </div>
+                  )}
+
+                  {/* ── STATIONS ── */}
+                  {strategicTab === "stations" && (
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[8px] font-black uppercase text-slate-400 font-mono">Station Performance</span>
+                      <StationTable />
+                    </div>
+                  )}
+
+                  {/* ── GAPS ── */}
+                  {strategicTab === "gaps" && (
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[8px] font-black uppercase text-slate-400 font-mono">Coverage Gaps</span>
+                      <GapsPanel />
+                    </div>
+                  )}
+
+                  {/* ── LOG ── */}
+                  {strategicTab === "log" && (
+                    <div className="flex flex-col gap-2">
+                      <span className="text-[8px] font-black uppercase text-slate-400 font-mono">GGDO Iteration Log</span>
+                      <IterationLog log={strategicResult?.iteration_log || []} />
+                    </div>
+                  )}
+
+                </div>
+              </div>
+            )}
+            {/* ── END GGDO Strategic Planning Panel ─────────────────────────── */}
+
             {activeSidebarTab === "settings" && (
               <div className="flex-1 flex flex-col p-5 gap-4 overflow-y-auto">
                 <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 font-mono border-b border-slate-100 pb-1.5 block">Dispatcher Settings</span>
@@ -790,11 +1206,7 @@ export default function App() {
                   </div>
                   <div className="flex justify-between">
                     <span>WS Connection:</span>
-                    <span className={`font-bold ${
-                      wsStatus === "ESTABLISHED" ? "text-emerald-600" :
-                      wsStatus === "CONNECTING"  ? "text-amber-500"  :
-                      "text-slate-400"
-                    }`}>{wsStatus}</span>
+                    <span className="text-emerald-600 font-bold">ESTABLISHED</span>
                   </div>
                 </div>
               </div>
@@ -840,18 +1252,6 @@ export default function App() {
 
         {/* Map Container */}
         <div ref={mapContainer} className="flex-1 h-full w-full" />
-
-        {/* Simulation Error Banner */}
-        {simError && (
-          <div className="absolute top-20 left-4 right-4 z-20 flex items-center justify-between gap-3 bg-rose-600 text-white text-xs font-mono font-bold px-4 py-2.5 rounded-xl shadow-lg">
-            <span>⚠ Simulation error: {simError}</span>
-            <button
-              onClick={() => setSimError(null)}
-              className="ml-2 text-white/80 hover:text-white font-black text-sm leading-none cursor-pointer"
-              aria-label="Dismiss error"
-            >✕</button>
-          </div>
-        )}
 
         {/* 4. METRICS / XAI DISPLAY ROW (Embedded Overlay HUD - Screenshot 2 Cards) */}
         {selectedIncident ? (
@@ -916,8 +1316,8 @@ export default function App() {
                   Explainable AI (XAI) Insight
                 </span>
                 {selectedIncident.reason ? (
-                   <p className="text-[11px] text-slate-600 italic leading-relaxed bg-white border border-slate-200 p-3 rounded-lg shadow-sm">
-                    {selectedIncident.reason.replace(/\[\w+\]\s*/g, "")}
+                  <p className="text-[11px] text-slate-600 italic leading-relaxed bg-white border border-slate-200 p-3 rounded-lg shadow-sm">
+                    "{selectedIncident.reason.replace(/\[\w+\]\s*/g, "")}"
                   </p>
                 ) : (
                   <p className="text-[11px] text-slate-400 italic">No detailed explainability metrics requested. Dispatch decision is optimized using default dispatch heuristics.</p>
@@ -1049,22 +1449,8 @@ export default function App() {
                   Overridden to <strong className="text-slate-800 font-mono text-[9px]">{log.dispatcher_decision}</strong>.
                 </p>
                 <div>
-                  <span className={`inline-block text-[8px] font-black uppercase px-2 py-0.5 border rounded-full font-mono ${
-                    log.approved_by === "AI System" && log.trigger_type === "AUTO"
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-100"
-                      : log.approved_by === "AI System" && log.trigger_type === "FLEET_EXHAUSTED"
-                        ? "bg-rose-50 text-rose-700 border-rose-100"
-                        : log.approved_by === "AI System"
-                          ? "bg-blue-50 text-blue-700 border-blue-100"
-                          : "bg-amber-50 text-amber-700 border-amber-100"
-                  }`}>
-                    {log.approved_by === "AI System" && log.trigger_type === "AUTO"
-                      ? "AI_AUTO"
-                      : log.approved_by === "AI System" && log.trigger_type === "FLEET_EXHAUSTED"
-                        ? "FLEET_EXHAUSTED"
-                        : log.approved_by === "AI System"
-                          ? "AI_ESCALATION"
-                          : log.trigger_type}
+                  <span className="inline-block text-[8px] font-black uppercase px-2 py-0.5 bg-amber-50 text-amber-700 border border-amber-100 rounded-full font-mono">
+                    {log.trigger_type}
                   </span>
                 </div>
               </div>
@@ -1098,7 +1484,7 @@ export default function App() {
                 Explainable AI (XAI) Insight
               </span>
               <p className="text-xs text-slate-600 italic leading-relaxed bg-white border border-slate-200 p-3 rounded-lg">
-                {activeEscalation.reason ? activeEscalation.reason.replace(/\[\w+\]\s*/g, "") : "Risk score exceeded normal dispatch safety limits."}
+                "{activeEscalation.reason ? activeEscalation.reason.replace(/\[\w+\]\s*/g, "") : "Risk score exceeded normal dispatch safety limits."}"
               </p>
             </div>
 

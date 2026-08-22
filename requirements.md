@@ -1,0 +1,17 @@
+scikit-learn>=1.3
+numpy>=1.24
+pandas>=2.0
+matplotlib>=3.7
+seaborn>=0.12
+scipy>=1.10
+flask>=3.0
+requests>=2.31
+mapie
+osmnx
+networkx
+stable-baselines3
+shap
+fastapi
+uvicorn
+websockets
+gymnasium
