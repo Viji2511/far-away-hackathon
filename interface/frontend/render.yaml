@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: far-away-dispatch-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: standard
+    envVars:
+      - key: PORT
+        value: 8000
+    healthCheckPath: /docs

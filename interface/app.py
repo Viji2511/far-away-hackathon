@@ -18,8 +18,6 @@ from typing import List, Dict, Tuple, Optional
 from pydantic import BaseModel
 
 from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -43,6 +41,11 @@ app.add_middleware(
 
 BASE_DIR = Path(__file__).resolve().parent.parent if "__file__" in locals() else Path(".")
 LOGS_DIR = BASE_DIR / "logs"
+
+# ── GGDO Strategic Extension (added; does not modify existing functionality) ──
+from interface.strategic_api import router as strategic_router
+app.include_router(strategic_router)
+# ─────────────────────────────────────────────────────────────────────────────
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 OVERRIDES_PATH = LOGS_DIR / "overrides.jsonl"
 

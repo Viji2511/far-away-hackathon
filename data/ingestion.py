@@ -58,21 +58,21 @@ def _default_weather_profile() -> pd.DataFrame:
 def _default_road_network() -> pd.DataFrame:
     rows = []
     for district, info in DISTRICTS.items():
-        if info["urban"]:
+        if info["is_urban"]:
             avg_speed = 38.0
             road_density = 1.4
         else:
             avg_speed = 50.0
             road_density = 0.8
-        if info["industrial"]:
+        if info["is_industrial"]:
             avg_speed -= 4.0
             road_density += 0.2
         rows.append({
             "district": district,
             "avg_speed_kmh": avg_speed,
             "road_density_km": road_density,
-            "is_urban": int(info["urban"]),
-            "is_industrial": int(info["industrial"]),
+            "is_urban": int(info["is_urban"]),
+            "is_industrial": int(info["is_industrial"]),
         })
     return pd.DataFrame(rows)
 
