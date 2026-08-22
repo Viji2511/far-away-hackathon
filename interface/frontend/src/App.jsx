@@ -63,6 +63,7 @@ export default function App() {
   const [dispatcherName, setDispatcherName] = useState("V. Raman");
   const [activeSidebarTab, setActiveSidebarTab] = useState("map"); // 'map', 'fleet', 'settings'
   const [filterAvailableOnly, setFilterAvailableOnly] = useState(false);
+  const [wsStatus, setWsStatus] = useState("OFFLINE");
 
   const mapContainer = useRef(null);
   const map = useRef(null);
@@ -212,6 +213,7 @@ export default function App() {
     socket.current = new WebSocket(getBackendUrls().ws);
 
     socket.current.onopen = () => {
+      setWsStatus("ESTABLISHED");
       console.log("WebSocket connected.");
       socket.current.send(JSON.stringify({ type: "start_simulation", scenario: scenario }));
     };
@@ -243,8 +245,13 @@ export default function App() {
     };
 
     socket.current.onclose = () => {
+      setWsStatus("CLOSED");
       setSimRunning(false);
       console.log("WebSocket closed.");
+    };
+
+    socket.current.onerror = () => {
+      setWsStatus("CLOSED");
     };
   };
 
@@ -726,7 +733,11 @@ export default function App() {
                   </div>
                   <div className="flex justify-between">
                     <span>WS Connection:</span>
-                    <span className="text-emerald-600 font-bold">ESTABLISHED</span>
+                    <span className={`font-bold ${
+                      wsStatus === "ESTABLISHED" ? "text-emerald-600" :
+                      wsStatus === "CONNECTING"  ? "text-amber-500"  :
+                      "text-slate-400"
+                    }`}>{wsStatus}</span>
                   </div>
                 </div>
               </div>
@@ -836,8 +847,8 @@ export default function App() {
                   Explainable AI (XAI) Insight
                 </span>
                 {selectedIncident.reason ? (
-                  <p className="text-[11px] text-slate-600 italic leading-relaxed bg-white border border-slate-200 p-3 rounded-lg shadow-sm">
-                    "{selectedIncident.reason.replace(/\[\w+\]\s*/g, "")}"
+                   <p className="text-[11px] text-slate-600 italic leading-relaxed bg-white border border-slate-200 p-3 rounded-lg shadow-sm">
+                    {selectedIncident.reason.replace(/\[\w+\]\s*/g, "")}
                   </p>
                 ) : (
                   <p className="text-[11px] text-slate-400 italic">No detailed explainability metrics requested. Dispatch decision is optimized using default dispatch heuristics.</p>
@@ -1004,7 +1015,7 @@ export default function App() {
                 Explainable AI (XAI) Insight
               </span>
               <p className="text-xs text-slate-600 italic leading-relaxed bg-white border border-slate-200 p-3 rounded-lg">
-                "{activeEscalation.reason ? activeEscalation.reason.replace(/\[\w+\]\s*/g, "") : "Risk score exceeded normal dispatch safety limits."}"
+                {activeEscalation.reason ? activeEscalation.reason.replace(/\[\w+\]\s*/g, "") : "Risk score exceeded normal dispatch safety limits."}
               </p>
             </div>
 
