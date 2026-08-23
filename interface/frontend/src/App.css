@@ -1,1 +1,89 @@
-/* Cleared styles to use Tailwind */
+@keyframes app-enter {
+	from { opacity: 0; transform: translateY(4px); }
+	to { opacity: 1; transform: translateY(0); }
+}
+
+.app-shell {
+	font-family: "DM Sans", sans-serif;
+	animation: app-enter 320ms ease-out both;
+	background-color: #f8fafc;
+}
+
+.app-shell h1,
+.app-shell h2,
+.app-shell h3,
+.app-shell h4 {
+	font-family: "Manrope", sans-serif;
+}
+
+.workspace-sidebar {
+	background: #ffffff;
+	border-right: 1px solid #e2e8f0;
+	box-shadow: 4px 0 24px rgba(15, 23, 42, 0.03);
+}
+
+.map-toolbar {
+	border-radius: 16px;
+	box-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.map-canvas {
+	background: #f1f5f9;
+}
+
+.app-shell button {
+	transition: all 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.app-shell button:active {
+	transform: scale(0.97);
+}
+
+/* Custom scrollbar for firefighter-friendly lists */
+.custom-scrollbar::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+	background: #cbd5e1;
+	border-radius: 3px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+	background: #94a3b8;
+}
+
+@media (max-width: 820px) {
+	.app-shell {
+		height: auto;
+		min-height: 100vh;
+		overflow: visible;
+		flex-wrap: wrap;
+	}
+
+	.workspace-sidebar {
+		width: 100%;
+		max-height: 48vh;
+		min-height: 320px;
+		border-right: 0;
+		border-bottom: 1px solid #e2e8f0;
+	}
+
+	.operations-main {
+		width: 100%;
+		min-height: 620px;
+	}
+
+	.map-toolbar {
+		top: 12px;
+		left: 12px;
+		right: 12px;
+		padding: 0 14px;
+	}
+}
+
